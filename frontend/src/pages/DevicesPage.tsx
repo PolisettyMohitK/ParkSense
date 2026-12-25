@@ -2,12 +2,10 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   MenuItem,
   Stack,
   Table,
@@ -17,12 +15,10 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Tooltip,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useSnackbar } from 'notistack'
+import RowActions from '../components/RowActions'
 import PageHeader from '../components/PageHeader'
 import LoadingState from '../components/LoadingState'
 import EmptyState from '../components/EmptyState'
@@ -32,10 +28,11 @@ import StatusChip from '../components/StatusChip'
 import { devicesApi } from '../api/resources'
 import { zonesApi } from '../api/parking'
 import { apiErrorMessage } from '../api/client'
+import { formatDistanceToNowStrict } from 'date-fns'
 import type { DeviceStatus, DeviceType, MonitoringDevice } from '../types'
 
-const DEVICE_TYPES: DeviceType[] = ['CAMERA', 'SENSOR', 'MANUAL']
-const DEVICE_STATUSES: DeviceStatus[] = ['ONLINE', 'OFFLINE', 'MAINTENANCE']
+const DEVICE_TYPES: Array<[DeviceType, string]> = [['CAMERA', 'Camera'], ['SENSOR', 'Sensor'], ['MANUAL', 'Entered by staff']]
+const DEVICE_STATUSES: Array<[DeviceStatus, string]> = [['ONLINE', 'Online'], ['OFFLINE', 'Offline'], ['MAINTENANCE', 'Under repair']]
 
 interface DeviceForm {
   id?: number
@@ -118,8 +115,7 @@ export default function DevicesPage() {
   return (
     <div>
       <PageHeader
-        title="Monitoring devices"
-        subtitle="Cameras and sensors feeding occupancy events into a zone."
+        title="Devices"
         action={
           <Button
             variant="contained"
@@ -147,7 +143,7 @@ export default function DevicesPage() {
               <TableRow>
                 <TableCell>Name</TableCell>
                 <TableCell>Code</TableCell>
-                <TableCell>Zone</TableCell>
+                <TableCell>Last seen</TableCell>
                 <TableCell>Type</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell align="right">Actions</TableCell>
@@ -158,26 +154,23 @@ export default function DevicesPage() {
                 <TableRow key={device.id} hover>
                   <TableCell sx={{ fontWeight: 600 }}>{device.name}</TableCell>
                   <TableCell>{device.code}</TableCell>
-                  <TableCell>{device.zoneName}</TableCell>
+                  <TableCell>{device.lastSeenAt ? `${formatDistanceToNowStrict(new Date(device.lastSeenAt))} ago` : '—'}</TableCell>
                   <TableCell>
-                    <Chip size="small" variant="outlined" label={device.type} />
+                    {{ CAMERA: 'Camera', SENSOR: 'Sensor', MANUAL: 'By hand' }[device.type]}
                   </TableCell>
                   <TableCell>
                     <StatusChip kind="device" value={device.status} />
                   </TableCell>
                   <TableCell align="right">
-                    <IconButton size="small" onClick={() => edit(device)}>
-                      <EditRoundedIcon fontSize="small" />
-                    </IconButton>
-                    <Tooltip title="Delete">
-                      <IconButton size="small" color="error" onClick={async () => {
-                          if (await confirm({ title: 'Delete device?', message: `${device.name} (${device.code}) will be removed. Devices with recorded events cannot be deleted - deactivate them instead.`, confirmLabel: 'Delete' })) {
-                            deleteMutation.mutate(device.id)
-                          }
-                        }}>
-                        <DeleteOutlineRoundedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    <RowActions
+                      name={device.name}
+                      onEdit={() => edit(device)}
+                      onDelete={async () => {
+                      if (await confirm({ title: 'Delete device?', message: `${device.name} (${device.code}) will be removed. Devices with recorded events cannot be deleted - deactivate them instead.`, confirmLabel: 'Delete' })) {
+                        deleteMutation.mutate(device.id)
+                      }
+                      }}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
@@ -189,7 +182,7 @@ export default function DevicesPage() {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{form.id ? 'Edit device' : 'New monitoring device'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+          <Stack spacing={5} sx={{ mt: 2 }}>
             <TextField
               select
               label="Zone"
@@ -204,7 +197,7 @@ export default function DevicesPage() {
                 </MenuItem>
               ))}
             </TextField>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Name"
                 value={form.name}
@@ -220,7 +213,7 @@ export default function DevicesPage() {
                 required
               />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 select
                 label="Type"
@@ -228,9 +221,9 @@ export default function DevicesPage() {
                 onChange={(event) => setForm({ ...form, type: event.target.value as DeviceType })}
                 fullWidth
               >
-                {DEVICE_TYPES.map((type) => (
+                {DEVICE_TYPES.map(([type, name]) => (
                   <MenuItem key={type} value={type}>
-                    {type}
+                    {name}
                   </MenuItem>
                 ))}
               </TextField>
@@ -241,15 +234,15 @@ export default function DevicesPage() {
                 onChange={(event) => setForm({ ...form, status: event.target.value as DeviceStatus })}
                 fullWidth
               >
-                {DEVICE_STATUSES.map((status) => (
+                {DEVICE_STATUSES.map(([status, name]) => (
                   <MenuItem key={status} value={status}>
-                    {status}
+                    {name}
                   </MenuItem>
                 ))}
               </TextField>
             </Stack>
             <TextField
-              label="Identifier / serial"
+              label="Serial number"
               value={form.identifier}
               onChange={(event) => setForm({ ...form, identifier: event.target.value })}
               fullWidth
@@ -259,7 +252,7 @@ export default function DevicesPage() {
               value={form.streamUrl}
               onChange={(event) => setForm({ ...form, streamUrl: event.target.value })}
               fullWidth
-              helperText="Placeholder for future camera integration"
+              helperText="The address of its live picture, if it has one"
             />
           </Stack>
         </DialogContent>

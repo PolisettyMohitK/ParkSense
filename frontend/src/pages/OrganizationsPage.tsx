@@ -7,7 +7,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Table,
   TableBody,
@@ -16,12 +15,10 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Tooltip,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useSnackbar } from 'notistack'
+import RowActions from '../components/RowActions'
 import PageHeader from '../components/PageHeader'
 import LoadingState from '../components/LoadingState'
 import EmptyState from '../components/EmptyState'
@@ -102,7 +99,6 @@ export default function OrganizationsPage() {
     <div>
       <PageHeader
         title="Organizations"
-        subtitle="Top-level tenants owning sites, zones and users."
         action={
           <Button
             variant="contained"
@@ -144,21 +140,18 @@ export default function OrganizationsPage() {
                   <TableCell>{org.contactEmail ?? '—'}</TableCell>
                   <TableCell>{org.address ?? '—'}</TableCell>
                   <TableCell>
-                    <Chip size="small" label={org.active ? 'Active' : 'Inactive'} color={org.active ? 'success' : 'default'} />
+                    {org.active ? 'Active' : <Chip size="small" label="Inactive" variant="outlined" />}
                   </TableCell>
                   <TableCell align="right">
-                    <IconButton size="small" onClick={() => edit(org)}>
-                      <EditRoundedIcon fontSize="small" />
-                    </IconButton>
-                    <Tooltip title="Delete">
-                      <IconButton size="small" color="error" onClick={async () => {
-                          if (await confirm({ title: 'Delete organization?', message: `${org.name} will be removed. Organizations that still have sites or users cannot be deleted - deactivate them instead.`, confirmLabel: 'Delete' })) {
-                            deleteMutation.mutate(org.id)
-                          }
-                        }}>
-                        <DeleteOutlineRoundedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    <RowActions
+                      name={org.name}
+                      onEdit={() => edit(org)}
+                      onDelete={async () => {
+                      if (await confirm({ title: 'Delete organization?', message: `${org.name} will be removed. Organizations that still have sites or users cannot be deleted - deactivate them instead.`, confirmLabel: 'Delete' })) {
+                        deleteMutation.mutate(org.id)
+                      }
+                      }}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
@@ -170,7 +163,7 @@ export default function OrganizationsPage() {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{form.id ? 'Edit organization' : 'New organization'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+          <Stack spacing={5} sx={{ mt: 2 }}>
             <TextField
               label="Name"
               value={form.name}
@@ -185,7 +178,7 @@ export default function OrganizationsPage() {
               fullWidth
               required
             />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Contact email"
                 value={form.contactEmail}

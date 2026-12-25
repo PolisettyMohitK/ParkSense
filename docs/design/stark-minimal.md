@@ -23,7 +23,7 @@ body-text / status pair drops below WCAG AA, so contrast cannot regress quietly.
 
 | Rule | In practice |
 | --- | --- |
-| One focal point per screen | Explore's search field, Place detail's HoloLot, Bookings' timeline. Max one primary button visible. |
+| One focal point per screen | Explore's map, a place's parking plan, the booking pass, the gate's verdict. Max one primary button visible. |
 | Dark-first, light-capable | Dark is the signature ("Workshop"); light is the same system on paper ("Blueprint"). Follows the system setting with the existing manual override. |
 | Hologram is an accent, not a theme | Cyan appears only on live/interactive states, the 3D view, focus rings, the active nav indicator and data highlights. Never a large fill, never body text. |
 | Hairlines over boxes | 1 px translucent strokes, spacing and type hierarchy. Few cards, no heavy shadows, no nested cards. |
@@ -86,12 +86,11 @@ Body text and status ≥ 4.5:1; interactive borders and the primary-button label
 
 ## 3. Typography
 
-* **UI:** system stack (`-apple-system` / SF Pro / Inter). No webfont cost.
+* **UI:** Inter, served with the app (`src/fonts.css`), so nothing loads from another site.
 * **Instrument:** `JetBrains Mono, ui-monospace, SF Mono, Menlo, monospace` —
   every count, price, percentage, duration, bay ID, plate, receipt ref and
-  timestamp. This is what makes numbers read as instruments. Loaded on web from
-  Google Fonts; on mobile it falls back to Menlo/monospace with **no new font
-  dependency**.
+  timestamp. This is what makes numbers read as instruments. Also served with the
+  web app; on mobile it falls back to Menlo/monospace.
 * **Tabular figures** are mandatory for anything numeric (`.num`,
   `[data-numeric="true"]`, `fontVariantNumeric: 'tabular-nums'`).
 
@@ -130,11 +129,8 @@ are all disabled when `prefers-reduced-motion` is set (web) or
 * **Focus ring** — 2 px holo outline + a 6 px holoSoft halo, keyboard-only via
   `:focus-visible`.
 * **Live dot** — 6 px holo dot with a slow 2.4 s pulse, next to anything real-time.
-* **Corner ticks** — four 8 px L-shaped hairline ticks on the active HUD panel
-  instead of a full border (`CornerTicks` / `HudPanel`).
 * **Numeric tick-up** — counts and prices animate old → new over 300 ms.
-* **Scanline sweep** — one faint horizontal pass across the lot when live data
-  lands, fired once.
+* **Cars drive in and out** — when a bay changes, a car takes the aisle and turns into it.
 
 ---
 
@@ -142,17 +138,19 @@ are all disabled when `prefers-reduced-motion` is set (web) or
 
 | Component | File | Role |
 | --- | --- | --- |
-| `Stark` | `components/Stark.tsx` | CornerTicks, LiveDot, LiveBadge, NumericReadout, GlassPanel, SectionLabel, WireframeMark, ScanSweep |
-| `StarkHooks` | `components/StarkHooks.ts` | `useReducedMotion`, `useTickUp`, `useRovingGrid` |
-| `Popover` | `components/Popover.tsx` | Anchored, focus-trapped, Escape/outside-click dismiss |
-| `HoloLot` | `components/HoloLot.tsx` | The parking view shell (see §6) |
-| `HoloLotHud` | `components/HoloLotHud.tsx` | Zone + counters, compass, controls, live dot (5 elements max) |
-| `HoloLotBayReadout` | `components/HoloLotBayReadout.tsx` | Bottom HUD sheet on selection |
-| `CityOverview` | `components/CityOverview.tsx` | Staff dashboard: venues as slabs by real lat/lng |
-| `PlaceCard`, `CategoryRow`, `PlaceFacts`, `PlaceZones` | `components/` | Explore / place detail building blocks |
+| `Logo` | `components/Logo.tsx` | The P that is also a parking bay |
+| `Stark` | `components/Stark.tsx` | LiveDot, LiveBadge, NumericReadout, WireframeMark |
+| `StatStrip` | `components/StatStrip.tsx` | Headline numbers in one row, separated by hairlines |
+| `HoloLot` | `components/HoloLot.tsx` | The parking plan (see section 6) |
+| `HoloLotHud` | `components/HoloLotHud.tsx` | Name, live counts and view controls over the plan |
+| `OperatorLot` | `components/OperatorLot.tsx` | The plan with staff actions per bay |
+| `IdleLotScene` | `components/IdleLotScene.tsx` | The plan as living scenery, for the home and sign-in pages |
+| `CityMap` | `components/CityMap.tsx` | Our own vector map of Hyderabad from OpenStreetMap data, no map service |
+| `BayPhoto` | `components/BayPhoto.tsx` | A photo with its bays marked, read and editable |
+| `ParkingPass`, `Qr` | `components/` | The booking as a pass the gate can scan |
+| `BusyHours`, `ZoneCapacityList`, `ActivityFeed` | `components/` | Analytics and dashboard blocks |
 | `StatusChip` | `components/StatusChip.tsx` | Tinted fill + 1 px status border + glyph + label |
-| `StatCard` | `components/StatCard.tsx` | Overline + mono number + 1 px sparkline |
-| `Popover`-based menus | `layouts/TopBarMenus.tsx` | Appearance, account |
+| `Popover` | `components/Popover.tsx` | Anchored, focus-trapped, Escape/outside-click dismiss |
 
 Mobile mirrors these in `mobile/src/components/ui.tsx` (`HudPanel`,
 `CornerTicks`, `LiveDot`, `NumericReadout`, `Mono`, `TimelineRow`, `Skeleton`,
@@ -166,41 +164,18 @@ The holographic parking view. **Every venue and every parking area uses it.**
 
 ### Concept
 
-A single parking area floats as a holographic slab above an infinite dark
-floor: low-poly terrain with glowing topographic isolines every 0.25 m and a
-faint 1 m projected grid, thin bright fresnel rim on the slab edge, soft
-reflection pool underneath. Bays are outlined rectangles with a very low
-opacity status tint; occupied bays carry a ~200-tri wireframe car. Selected bays
-lift 5 cm and raise a vertical light column.
+One lit slab in the dark with real painted bays. Free bays glow green, taken bays carry a
+real car with a red lamp at the kerb, reserved bays are amber, bays waiting to be confirmed
+are violet. When a bay changes, a car drives along the aisle and turns in, or backs out and
+leaves. The plan follows the shape of its panel: 28 bays become two long rows on a wide
+screen and four short ones on a phone.
 
 ### API
 
-```tsx
-interface HoloLotProps {
-  siteId: number
-  zoneId: number
-  zoneName?: string
-  bays: HoloLotBay[]            // { id, code, status, proposed?, positionX?, positionY?, polygon? }
-  activeBayId?: number | null   // driver's current stay → amber beacon
-  selectedBayId?: number | null
-  onSelectBay?: (bay: HoloLotBay | null) => void
-  selectableStatuses?: HoloLotStatus[]   // drivers: ['AVAILABLE']
-  sweepTrigger?: number         // bump → one scanline sweep
-  changedBayId?: number | null  // the bay that just changed
-  seed?: string                 // deterministic terrain seed
-  survey?: SurveyTerrain | null // real survey beats procedural terrain
-  loading?: boolean
-  height?: number | string
-  idle?: boolean                // ambient hero scene, no HUD, no interaction
-  overlay?: ReactNode           // e.g. the area switcher
-  hud?: boolean
-  paletteOverride?: HoloLotPalette
-}
-```
-
-**Events** — `onSelectBay(bay | null)` on click/tap and Enter; `null` on Esc,
-background click or deselection. `sweepTrigger` is the single scanline pass;
-`changedBayId` targets the 420 ms car drop-in.
+`HoloLotProps` in `components/HoloLot.tsx` is the reference. The essentials: `bays`
+(`{ id, code, status, proposed?, polygon? }`), `activeBayId` (the driver's own bay),
+`selectedBayId` / `onSelectBay`, `selectableStatuses`, `readout` (what to show for the
+chosen bay), and `idle` with `view` and `shift` for scenery.
 
 **Fallbacks**, in the order they are evaluated:
 
@@ -212,37 +187,19 @@ background click or deselection. `sweepTrigger` is the single scanline pass;
 5. `IntersectionObserver` gates the dynamic import entirely, so **three.js is
    never fetched on first paint**.
 
-The 2D renderer (`HoloLot2D.tsx` / mobile `HoloLotView.tsx`) is the *same*
-scene drawn with the same maths module — projected slab, isolines, bay outlines,
-car silhouettes, clock glyphs for reserved bays, selection beam. It is also the
-empty-state illustration source and the login hero.
+The 2D renderer (`HoloLot2D.tsx`) draws the same plan from above as SVG.
 
-### Geometry & data
+### Geometry
 
-* `parsePolygon(raw)` handles both wire formats — seeded
-  `"[x,y x,y …]"` and survey/camera `"[[x,y],[x,y],…]"` — by collecting numeric
-  literals in order. Returns `null` for anything that cannot yield ≥ 3 finite
-  points.
-* `buildSceneLayout(bays)` resolves an outline per bay (polygon → position →
-  deterministic double-row grid with a central aisle), scales so a typical bay
-  is 2.5 m wide, centres the lot on the origin and maps layout `y` onto world
-  `z` so the bottom of the plan map is nearest the camera.
-* `createTerrainForScene(seed, w, d, survey)` uses a surveyed slope when one
-  exists, otherwise deterministic value-noise fBm: amplitude ≤ 0.35 m, slope
-  ≤ 2 %, seeded by `siteId + zoneId` so each venue is unique but stable across
-  reloads.
-* `buildContours(grid, 0.25)` runs marching squares over a 64×64 sample into a
-  single `LineSegments`.
+`three/lotLayout.ts` decides where every bay goes. Bays measured on site or marked in a
+photo keep their real positions; bays that only have a number are arranged in rows. The
+same file plans the path a car takes. `three/LotStage.ts` draws it with instanced meshes,
+and `three/carModel.ts` builds the cars in code, so there is no model to download.
 
 ### Performance
 
-| Budget | Result |
-| --- | --- |
-| Viewer chunk ≤ 250 kB gzip **excluding three** | `HoloLotScene` **6.19 kB** gzip |
-| three + react-three in its own lazy chunk | `three` 899 kB raw / **240 kB** gzip, never on first paint |
-| Draw calls for a 60-bay zone | ~11 (terrain, grid, contours, bay fills, bay outlines, cars, selection beam, chevrons, floor, dust) |
-| Idle CPU | Rendering stops completely off-screen or when the tab is hidden; idle drift re-renders only when the yaw actually moves 0.05°, i.e. ~1 fps for a static lot |
-| Mobile | SVG isometric renderer — Expo Go compatible, no custom native modules, 60 bays well inside frame budget |
+* three.js sits in its own chunk and is only fetched when a plan is on screen.
+* Rendering stops off screen, in a hidden tab, and when nothing moves.
 
 ### Accessibility
 
@@ -309,32 +266,15 @@ Exports: `parsePolygon`, `buildSceneLayout`, `fallbackLayout`,
 
 ## 9. Screens
 
-| Screen | Change |
+| Screen | The one thing it is about |
 | --- | --- |
-| **Login / Register** | Split layout: idle HoloLot scene left, minimal form on glass right. On mobile the scene is a dimmed band above the form. Demo accounts stay as quiet mono pills. |
-| **Explore** | Hero = one line + live "N bays free" tick-up. Search field is the hero element. One scrollable row of quiet category chips. Cards: 16:10 photo, scrim, one status capsule (dot + free count), name, one meta line. Address and totals removed. |
-| **Place detail** | Photo fades into the canvas. HoloLot full-bleed, ~60vh. Area switcher floats over the lot's top-left. Selecting a bay opens the bottom HUD sheet; "Reserve bay A06" continues into the existing booking flow. "How it works" collapses to a dismissible tip. |
-| **Booking** | Unchanged server-driven quote, now shown with a shimmer and a mono price readout. |
-| **My parking** | Upcoming is a vertical timeline with a "now" marker, each booking a thin row. Active stay is a HUD card with an elapsed-vs-window ring, running charge and check-out. History is thin rows with mono receipt refs. |
-| **Payment** | Large mono amount, four minimal method tiles, "Demo checkout — no money is charged" always visible. |
-| **Profile** | Two quiet sections (Details, Account) + Administration. No cards in cards. |
-| **Dashboard** | Four KPI readouts in a row with sparklines, a city-overview HoloLot (venues as slabs by real lat/lng, glow = occupancy, click → that area), and a live event feed styled as a terminal log with newest on top. |
-| **Analytics** | Recharts restyled: baseline + three faint horizontals, holo series, gradient fill to transparent, glass tooltip. Heatmap on a single-hue holo ramp. |
-| **Live map / Zone detail** | HoloLot in operator mode: same scene plus per-bay Mark occupied / Mark vacant / Out of service through the existing mutations and `useConfirm`. Proposed (unverified) bays render violet and dashed. |
-
----
-
-## 10. Before / after
-
-Screenshots are captured per screen at 1440×900 and 375×812, dark and light,
-into `docs/design/shots/`. Regenerate with the walkthrough script referenced in
-`docs/design/README.md`.
-
-| | Before | After |
-| --- | --- | --- |
-| Shell | 264 px permanent drawer with grouped labels, opaque bar, role chip in the bar | 72 px icon rail expanding to 240 px on hover/pin, 2 px holo active bar with glow, transparent glass bar that gains a hairline on scroll, role chip moved into the account menu, connection status as a live dot in the rail footer |
-| Parking view | CSS-perspective grid / 2.5D SVG with flat coloured boxes | Floating holo slab: isolines, contour grid, fresnel rim, wireframe cars, selection beam, amber "your car" beacon, single scanline sweep on live updates |
-| Colour | Monochrome black/white with status colour | Ink surfaces, one holographic accent, sacred semantic status colours |
-| Density | Cards on cards, footers on every card | Hairlines and whitespace; secondary detail behind hover |
-| Numbers | Proportional | Monospace with tabular figures and 300 ms tick-up |
-| Mobile tabs | Full-width bar with labels | Floating glass bar, 16 px radius, inset from the edges, active tab in holo |
+| **Home** | A car park that lives while you scroll through one visit; a photo being read for real |
+| **Explore** | The city map with free bays per place |
+| **Place** | The plan: pick a bay, book it |
+| **My parking** | The pass with its code, then the stay with a running price, then the receipt |
+| **Dashboard** | What is free now, on the map, with events as they happen |
+| **Live map, Zone** | The plan with staff actions |
+| **Gate** | Scan or type a code; one clear verdict |
+| **Camera check** | A photo becomes a live plan |
+| **Site survey** | A measured plot becomes bays |
+| **Analytics** | When it is busy, where it is full |

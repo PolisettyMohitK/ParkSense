@@ -1,4 +1,4 @@
-import { lazy, useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
@@ -15,6 +15,7 @@ import NotFoundPage from './pages/NotFoundPage'
 import type { Role } from './types'
 
 // Pages are code-split so drivers never download the staff tooling (three.js, charts, camera).
+const HomePage = lazy(() => import('./pages/HomePage'))
 const ExplorePage = lazy(() => import('./pages/ExplorePage'))
 const PlaceDetailPage = lazy(() => import('./pages/PlaceDetailPage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
@@ -23,6 +24,8 @@ const ZoneDetailPage = lazy(() => import('./pages/ZoneDetailPage'))
 const ParkingMapPage = lazy(() => import('./pages/ParkingMapPage'))
 const CameraPage = lazy(() => import('./pages/CameraPage'))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
+const GatePage = lazy(() => import('./pages/GatePage'))
+const ReceiptPage = lazy(() => import('./pages/ReceiptPage'))
 const ReservationsPage = lazy(() => import('./pages/ReservationsPage'))
 const VehiclesPage = lazy(() => import('./pages/VehiclesPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
@@ -66,7 +69,8 @@ export default function App() {
     if (!token || !expiresAt) return
     const timer = window.setTimeout(
       () => window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'expired' } })),
-      Math.max(0, expiresAt - Date.now()),
+      // setTimeout treats anything past 2^31 ms as "now".
+      Math.min(2 ** 31 - 1, Math.max(0, expiresAt - Date.now())),
     )
     return () => window.clearTimeout(timer)
   }, [token, expiresAt])
@@ -79,6 +83,7 @@ export default function App() {
 
   return (
     <Routes>
+      <Route path="/" element={token ? <HomeRedirect /> : <Suspense fallback={null}><HomePage /></Suspense>} />
       <Route path="/login" element={token ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route path="/register" element={token ? <Navigate to="/" replace /> : <RegisterPage />} />
       <Route
@@ -88,16 +93,17 @@ export default function App() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<HomeRedirect />} />
         <Route path="/explore" element={<ExplorePage />} />
         <Route path="/places/:siteId" element={<PlaceDetailPage />} />
         <Route path="/reservations" element={<ReservationsPage />} />
+        <Route path="/receipts/:sessionId" element={<ReceiptPage />} />
         <Route path="/vehicles" element={<VehiclesPage />} />
         <Route path="/profile" element={<ProfilePage />} />
 
         <Route path="/dashboard" element={only(STAFF, <DashboardPage />)} />
         <Route path="/zones" element={only(STAFF, <ZonesPage />)} />
         <Route path="/zones/:zoneId" element={only(STAFF, <ZoneDetailPage />)} />
+        <Route path="/gate" element={only(STAFF, <GatePage />)} />
         <Route path="/map" element={only(STAFF, <ParkingMapPage />)} />
         <Route path="/camera" element={only(STAFF, <CameraPage />)} />
         <Route path="/analytics" element={only(STAFF, <AnalyticsPage />)} />

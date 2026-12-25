@@ -52,40 +52,49 @@ is returned for review.
 
 ## 3. How occupancy is detected
 
-`POST /occupancy/detect` scores each slot and classifies it. Two scoring modes:
+The same method runs in two places with the same numbers: in the browser
+(`frontend/src/vision/detect.ts`, used by Camera check and the home page) and in the
+vision service (`POST /occupancy/detect`). A shared test picture
+(`frontend/src/vision/fixtures/`) keeps the two in step.
 
-### a. Difference mode (a reference photo of the empty lot exists)
+### a. Ground mode (one picture, no reference)
+
+1. **Straighten.** Each bay is given by its four corners. A perspective transform turns
+   it into the same upright 16 × 32 patch, whatever the camera angle. Every cell averages
+   many pixels, which removes the grain of the asphalt.
+2. **Find the bare ground.** The strips just past the ends of the bays are open asphalt.
+   The commonest brightness and colour there is this picture's ground level. Brightness
+   is on a log scale, so shade is the same step down everywhere.
+3. **Measure against it.** Nine numbers per bay: edges, contrast, colour, and how much of
+   the bay still looks like bare ground, in full light or in shade.
+4. **Decide.** A logistic model with fixed weights turns them into the chance that
+   something is parked there. Above 0.5 is occupied. Confidence is the distance from 0.5.
+
+There is no network to download and nothing to train on site. One picture takes about
+10 ms in a browser on a desktop computer.
+
+### b. Difference mode (with a photo of the empty lot)
+
 ```
 score = min(1, mean(|gray_slot - gray_reference_slot|) / 40)
 ```
-A parked car changes most of the pixels in the slot, so the mean absolute
-difference is large. This is the most reliable mode for a fixed camera.
 
-### b. Texture mode (no reference)
-A vehicle introduces edges, corners and brightness variance that flat asphalt
-lacks:
-```
-score = 0.50 · norm(Laplacian variance)
-      + 0.35 · norm(Canny edge density)
-      + 0.15 · norm(intensity std-dev)
-```
-Each term is normalized to 0..1 by an empirical scale (500, 0.15, 60).
+Useful for a camera that never moves. It is chosen when a reference picture is sent.
 
-### Decision threshold
-Occupancy scores are naturally bimodal (empty vs vehicle), but the empty cluster
-is much larger, which biases Otsu's method. Instead the classifier:
+### How well it does
 
-1. sorts the scores and finds the **largest gap** between consecutive values;
-2. if that gap exceeds 0.15, splits at its midpoint;
-3. otherwise falls back to a mode-specific floor (0.10 for difference, 0.30 for
-   texture) so noise is never reported as a car.
+Scored on 24 rendered pictures (336 bays) that were never used for tuning: other camera
+heights and angles, sun from other sides, cloud, evening lamps, long shadows, painted
+lines, trees.
 
-The threshold can be overridden per request, and it is returned in the response
-for traceability.
+| Method | Bays right |
+|---|---|
+| Edges and texture, split at the largest gap (the first version) | 261 of 336 (77.7%) |
+| Measured against the ground (now) | 334 of 336 (99.4%) |
 
-### Confidence
-`confidence = |score − threshold| / max(threshold, 1 − threshold)`, boosted when
-a slot repeats its previous state and reduced when it flips.
+**All of these pictures are computer-made.** Expect lower numbers on real cameras until
+the weights have been checked on real photos. The bays it got wrong while tuning were
+ones with a tree hanging over them.
 
 ## 4. Reporting to the backend
 
@@ -107,22 +116,14 @@ re-sent while the process is running.
 
 ## 5. Using it in the app
 
-The **Camera** page (`/camera`, ADMIN and MANAGER) runs both flows on an uploaded
-photo, with no command line needed:
+**Camera check** (`/camera`, ADMIN and MANAGER) needs no vision service. The picture is
+read in the browser and never leaves the device.
 
-- **Propose slots** — choose a zone, upload a lot photo, pick a mode (auto / lines /
-  grid) and optionally rows & columns. The annotated overlay shows every proposal;
-  **Import as proposed spaces** creates them in the zone as PROPOSED, ready for
-  staff to verify or reject in the zone view.
-- **Detect occupancy** — upload a frame and (optionally) a reference photo of the
-  empty lot. The page maps the zone's spaces to slots, calls the vision service,
-  shows the overlay with per-slot score/confidence, and **Push occupancy events**
-  posts them to the backend as `CAMERA` events with idempotency keys.
-
-The frontend talks to the vision service directly in development
-(`VITE_VISION_URL`, default `http://localhost:8001`) and through nginx `/vision/`
-in production. Credentials stay in the frontend: the vision service only analyses
-images, and the browser pushes events with its own token.
+1. Take a picture, choose one, or start with a sample.
+2. Mark each row of bays once by its four corners and say how many bays it has.
+3. Every bay is read at once. The same rows appear beside it as a 3D lot.
+4. **Update live map** sends the changes as `CAMERA` events with idempotency keys. Bays
+   that do not exist yet can be added as PROPOSED.
 
 ## 6. Endpoints
 
@@ -150,17 +151,14 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 Environment: `PARKING_API_URL`, `PARKING_USER`, `PARKING_PASSWORD`,
 `CAMERA_CODE` (see `app/config.py`).
 
-## 8. Honest limitations & roadmap
+## 8. Limits and next steps
 
-- **No deep model.** Detection uses classical CV (edges, texture, difference).
-  It is explainable and needs no training data, but a YOLO/ONNX vehicle detector
-  would be more robust to shadows, rain and partial occlusion.
-- **No perspective correction.** A slanted camera compresses distant bays.
-  A four-point homography (specified per camera) would fix that; the ROI and
-  polygon model already support it.
-- **Slot→space mapping is manual today** (the caller supplies `space_id`). A
-  camera registry mapping slots to spaces would automate onboarding.
-- **No camera capture loop.** Frames are supplied by the caller; an RTSP/file
-  poller would make it a true always-on service.
-- **Single frame at a time.** Temporal smoothing across frames would reduce
-  flicker on borderline slots.
+- **Tested on rendered pictures only** (see section 3). A set of real photos comes next.
+- **It says "something is parked here", not what.** A skip or a stack of crates in a bay
+  reads as occupied.
+- **Rows are marked by hand once per camera.** Finding them automatically is only done
+  for painted lines (`/slots/propose`).
+- **No capture loop.** Pictures come from the caller; an RTSP poller would make it an
+  always-on service.
+- **One picture at a time.** Agreeing over two or three frames would stop a bay from
+  flickering when someone walks through it.

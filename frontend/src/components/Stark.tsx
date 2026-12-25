@@ -1,50 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Box, Typography, useTheme, type SxProps, type Theme } from '@mui/material'
-import { glass, radius, timing } from '../theme'
+import type { CSSProperties } from 'react'
+import { Box, useTheme } from '@mui/material'
+import { timing } from '../theme'
 import { useReducedMotion, useTickUp } from './StarkHooks'
-import { cutCornerTokens } from '../theme/tokens.generated'
-
-/* -------------------------------------------------------------------------- *
- * Motion preference
- * -------------------------------------------------------------------------- */
-
-/* -------------------------------------------------------------------------- *
- * Corner ticks
- * -------------------------------------------------------------------------- */
-
-const TICK = cutCornerTokens.tickSize
-
-/**
- * Four L-shaped hairline ticks instead of a full border. Reserved for the
- * active HUD panel so the frame reads as an instrument bezel, not a card.
- */
-export function CornerTicks({
-  color,
-  size = TICK,
-  sx,
-}: {
-  color?: string
-  size?: number
-  sx?: CSSProperties
-}) {
-  const theme = useTheme()
-  const stroke = color ?? theme.stark.holo
-  const corner: CSSProperties = { position: 'absolute', width: size, height: size, pointerEvents: 'none' }
-  const corners: CSSProperties[] = [
-    { top: 0, left: 0, borderTop: `1px solid ${stroke}`, borderLeft: `1px solid ${stroke}` },
-    { top: 0, right: 0, borderTop: `1px solid ${stroke}`, borderRight: `1px solid ${stroke}` },
-    { bottom: 0, left: 0, borderBottom: `1px solid ${stroke}`, borderLeft: `1px solid ${stroke}` },
-    { bottom: 0, right: 0, borderBottom: `1px solid ${stroke}`, borderRight: `1px solid ${stroke}` },
-  ]
-  const extra = (sx ?? {}) as CSSProperties
-  return (
-    <>
-      {corners.map((style, index) => (
-        <div key={index} style={{ ...corner, ...style, ...extra }} />
-      ))}
-    </>
-  )
-}
 
 /* -------------------------------------------------------------------------- *
  * Live dot
@@ -88,17 +45,7 @@ export function LiveBadge({ live, label }: { live: boolean; label?: string }) {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: theme.palette.text.secondary }}>
       <LiveDot live={live} />
-      <span
-        style={{
-          fontFamily: theme.stark.mono,
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
-          fontSize: 11,
-          lineHeight: 1.6,
-        }}
-      >
-        {text}
-      </span>
+      <span style={{ fontSize: 12.5, lineHeight: 1.6 }}>{text}</span>
     </span>
   )
 }
@@ -167,64 +114,6 @@ export function NumericReadout({
 }
 
 /* -------------------------------------------------------------------------- *
- * Glass panel
- * -------------------------------------------------------------------------- */
-
-export function GlassPanel({
-  children,
-  elevation = true,
-  ticks = false,
-  className,
-  style,
-}: {
-  children: ReactNode
-  elevation?: boolean
-  ticks?: boolean
-  className?: string
-  style?: CSSProperties
-}) {
-  const theme = useTheme()
-  const surfaces = glass(theme)
-  const base: CSSProperties = {
-    position: 'relative',
-    ...(elevation ? surfaces : { backgroundColor: theme.stark.surfaceRaised }),
-    border: `1px solid ${theme.stark.hairline}`,
-    borderRadius: radius.panel,
-    boxShadow: theme.stark.shadowLight,
-    ...style,
-  }
-  return (
-    <div className={className} style={base}>
-      {ticks ? <CornerTicks color={theme.stark.holo} /> : null}
-      {children}
-    </div>
-  )
-}
-
-/* -------------------------------------------------------------------------- *
- * Section label
- * -------------------------------------------------------------------------- */
-
-/** Overline section label. Separates regions without drawing a box. */
-export function SectionLabel({ children, sx }: { children: ReactNode; sx?: SxProps<Theme> }) {
-  const theme = useTheme()
-  return (
-    <Typography
-      variant="overline"
-      component="div"
-      sx={{
-        color: theme.palette.text.secondary,
-        letterSpacing: '0.12em',
-        mb: 1,
-        ...(sx as object),
-      }}
-    >
-      {children}
-    </Typography>
-  )
-}
-
-/* -------------------------------------------------------------------------- *
  * Wireframe mark — tiny illustration in the same visual language as HoloLot
  * -------------------------------------------------------------------------- */
 
@@ -256,57 +145,6 @@ export function WireframeMark({ size = 96, color }: { size?: number; color?: str
       <path d="M18 60 L70 90 L122 60" stroke={soft} strokeWidth="1" strokeDasharray="2 4" />
       <circle cx="70" cy="24" r="2" fill={stroke} fillOpacity="0.7" />
     </svg>
-  )
-}
-
-/* -------------------------------------------------------------------------- *
- * Scanline sweep
- * -------------------------------------------------------------------------- */
-
-/**
- * One faint horizontal gradient pass. Fired once when live occupancy data lands;
- * `trigger` must change for it to replay.
- */
-export function ScanSweep({ trigger, reduced }: { trigger: number; reduced?: boolean }) {
-  const theme = useTheme()
-  const [key, setKey] = useState(0)
-  const last = useRef(trigger)
-
-  useEffect(() => {
-    if (trigger !== last.current) {
-      last.current = trigger
-      setKey((k) => k + 1)
-    }
-  }, [trigger])
-
-  if (reduced) return null
-  return (
-    <div
-      key={key}
-      aria-hidden
-      style={{
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        pointerEvents: 'none',
-        overflow: 'hidden',
-        borderRadius: 'inherit',
-        zIndex: 2,
-      }}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          height: '38%',
-          background: `linear-gradient(180deg, transparent, ${theme.stark.holoSoft}, transparent)`,
-          animation: `starkScan ${timing.duration.sweep}ms ${timing.easing.out} 1`,
-        }}
-      />
-    </div>
   )
 }
 

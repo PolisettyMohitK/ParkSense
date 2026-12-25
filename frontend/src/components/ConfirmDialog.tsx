@@ -13,6 +13,7 @@ interface ConfirmDialogProps {
   message: string
   confirmLabel?: string
   loading?: boolean
+  destructive?: boolean
   onConfirm: () => void
   onClose: () => void
 }
@@ -23,6 +24,7 @@ export default function ConfirmDialog({
   message,
   confirmLabel = 'Confirm',
   loading,
+  destructive = true,
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
@@ -36,7 +38,7 @@ export default function ConfirmDialog({
         <Button onClick={onClose} color="inherit">
           Cancel
         </Button>
-        <Button onClick={onConfirm} color="error" variant="contained" disabled={loading}>
+        <Button onClick={onConfirm} color={destructive ? 'error' : 'primary'} variant="contained" disabled={loading}>
           {confirmLabel}
         </Button>
       </DialogActions>

@@ -131,6 +131,7 @@ def run_survey(
             "notes": reconstruction.notes,
         },
         "usablePolygon": [[round(x, 2), round(y, 2)] for x, y in usable.exterior.coords],
+        "usableHoles": [[[round(x, 2), round(y, 2)] for x, y in ring.coords] for ring in usable.interiors],
         "origin": {"lat": latitude, "lng": longitude},
         "notes": notes,
     }
@@ -153,7 +154,8 @@ def relayout(previous_result: dict, profile_key: str, bundle: SurveyBundle) -> d
     profile = get_profile(profile_key)
     from shapely.geometry import Polygon
 
-    usable = Polygon(previous_result["usablePolygon"])
+    # The holes are trees and other obstacles; without them bays would be placed on top.
+    usable = Polygon(previous_result["usablePolygon"], previous_result.get("usableHoles") or None)
     layout = generate_layout(usable, profile, entries=[])
     layout_json = layout_to_local_layout(layout)
     updated = dict(previous_result)

@@ -3,21 +3,15 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Card,
-  CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Grid,
   IconButton,
   Menu,
   MenuItem,
   Stack,
   TextField,
-  Tooltip,
-  Typography,
 } from '@mui/material'
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
@@ -29,13 +23,10 @@ import CancelRoundedIcon from '@mui/icons-material/CancelRounded'
 import { useSnackbar } from 'notistack'
 import PageHeader from '../components/PageHeader'
 import LoadingState from '../components/LoadingState'
-import StatusChip from '../components/StatusChip'
-import HoloLot from '../components/HoloLot'
-import OperatorBaySheet from '../components/OperatorBaySheet'
-import OccupancyStrip from '../components/OccupancyStrip'
-import { toHoloLotBays } from '../utils/holoLotAdapter'
+import EmptyState from '../components/EmptyState'
+import OperatorLot from '../components/OperatorLot'
+import { STATUS_LABEL, statusKeyFor } from '../theme'
 import { spacesApi, zonesApi } from '../api/parking'
-import { occupancyApi } from '../api/occupancy'
 import { apiErrorMessage, apiErrorStatus } from '../api/client'
 import { queryKeys } from '../api/queryKeys'
 import { useConfirm } from '../hooks/useConfirm'
@@ -57,6 +48,9 @@ interface SpaceFormState {
   verificationStatus: VerificationStatus
 }
 
+const STATE_CHOICES: Array<[OperationalState, string]> = [['IN_SERVICE', 'Open'], ['OUT_OF_SERVICE', 'Closed'], ['MAINTENANCE', 'Under repair']]
+const CHECK_CHOICES: Array<[VerificationStatus, string]> = [['VERIFIED', 'Confirmed'], ['PROPOSED', 'To confirm'], ['REJECTED', 'Rejected']]
+
 const EMPTY_SPACE: SpaceFormState = {
   code: '',
   label: '',
@@ -65,13 +59,6 @@ const EMPTY_SPACE: SpaceFormState = {
   polygon: '',
   operationalState: 'IN_SERVICE',
   verificationStatus: 'VERIFIED',
-}
-
-const STATUS_BG: Record<string, string> = {
-  AVAILABLE: 'rgba(34,197,94,0.16)',
-  OCCUPIED: 'rgba(239,68,68,0.18)',
-  RESERVED: 'rgba(245,158,11,0.18)',
-  OUT_OF_SERVICE: 'rgba(100,116,139,0.22)',
 }
 
 export default function ZoneDetailPage() {
@@ -86,19 +73,14 @@ export default function ZoneDetailPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [form, setForm] = useState<SpaceFormState>(EMPTY_SPACE)
+  const [byHand, setByHand] = useState(false)
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null)
   const [menuSpace, setMenuSpace] = useState<ParkingSpace | null>(null)
   const [confirm, confirmDialog] = useConfirm()
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null)
-  const [changed, setChanged] = useState<{ trigger: number; bayId: number | null }>({ trigger: 0, bayId: null })
 
   const enabled = parsedId !== null
   const zoneQuery = useQuery({ queryKey: queryKeys.zones.detail(id), queryFn: () => zonesApi.get(id), enabled })
-  const occupancyQuery = useQuery({
-    queryKey: queryKeys.zones.occupancy(id),
-    queryFn: () => zonesApi.occupancy(id),
-    enabled,
-  })
   const spacesQuery = useQuery({ queryKey: queryKeys.spaces.list(id), queryFn: () => spacesApi.list(id), enabled })
 
   const invalidate = () => {
@@ -109,18 +91,7 @@ export default function ZoneDetailPage() {
 
   useOccupancyStream((event) => {
     if (event.zoneId !== id) return
-    setChanged((prev) => ({ trigger: prev.trigger + 1, bayId: event.spaceId }))
     invalidate()
-  })
-
-  const occupancyMutation = useMutation({
-    mutationFn: (payload: { spaceId: number; state: 'OCCUPIED' | 'VACANT' }) =>
-      occupancyApi.record({ spaceId: payload.spaceId, state: payload.state, source: 'MANUAL' }),
-    onSuccess: () => {
-      invalidate()
-      queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all })
-    },
-    onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
   })
 
   const saveMutation = useMutation({
@@ -139,7 +110,7 @@ export default function ZoneDetailPage() {
     },
     onSuccess: () => {
       invalidate()
-      enqueueSnackbar('Space saved', { variant: 'success' })
+      enqueueSnackbar('Bay saved', { variant: 'success' })
       setDialogOpen(false)
       setForm(EMPTY_SPACE)
     },
@@ -151,9 +122,20 @@ export default function ZoneDetailPage() {
       spacesApi.verify(spaceId, status),
     onSuccess: () => {
       invalidate()
-      enqueueSnackbar('Verification updated', { variant: 'success' })
+      enqueueSnackbar('Bay updated', { variant: 'success' })
     },
     onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
+  })
+
+  /** Opens a whole measured plan at once, a few bays at a time so a small server keeps up. */
+  const confirmAllMutation = useMutation({
+    mutationFn: async (ids: number[]) => {
+      for (let at = 0; at < ids.length; at += 6) await Promise.all(ids.slice(at, at + 6).map((spaceId) => spacesApi.verify(spaceId, 'VERIFIED')))
+      return ids.length
+    },
+    onSuccess: (count) => enqueueSnackbar(`${count} bays are open for booking`, { variant: 'success' }),
+    onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
+    onSettled: invalidate,
   })
 
   const operationalStateMutation = useMutation({
@@ -169,7 +151,7 @@ export default function ZoneDetailPage() {
     mutationFn: (spaceId: number) => spacesApi.remove(spaceId),
     onSuccess: () => {
       invalidate()
-      enqueueSnackbar('Space deleted', { variant: 'success' })
+      enqueueSnackbar('Bay deleted', { variant: 'success' })
     },
     onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
   })
@@ -196,8 +178,7 @@ export default function ZoneDetailPage() {
 
   const zone = zoneQuery.data
   const spaces = spacesQuery.data ?? []
-  const occupancy = occupancyQuery.data
-  const selectedSpace = spaces.find((space) => space.id === selectedSpaceId) ?? null
+  const proposed = spaces.filter((space) => space.verificationStatus === 'PROPOSED')
 
   const openEdit = (space: ParkingSpace) => {
     setForm({
@@ -210,6 +191,7 @@ export default function ZoneDetailPage() {
       operationalState: space.operationalState,
       verificationStatus: space.verificationStatus,
     })
+    setByHand(false)
     setDialogOpen(true)
     setMenuAnchor(null)
   }
@@ -221,11 +203,8 @@ export default function ZoneDetailPage() {
       </Button>
 
       <PageHeader
-        overline={zone?.siteName ?? undefined}
-        title={zone?.name ?? 'Zone'}
-        subtitle={`${zone?.code ?? ''} · ${zone?.floor ?? 'Ground'} · ${
-          zone?.type === 'UNSTRUCTURED' ? 'Image-mapped area' : 'Structured'
-        }`}
+        title={[zone?.siteName, zone?.name].filter(Boolean).join(', ') || 'Zone'}
+        subtitle={[zone?.floor === zone?.name ? null : zone?.floor, zone?.type === 'UNSTRUCTURED' ? 'mapped from a photo' : null].filter(Boolean).join(', ') || undefined}
         action={
           canManage ? (
             <Button
@@ -233,138 +212,73 @@ export default function ZoneDetailPage() {
               startIcon={<AddRoundedIcon />}
               onClick={() => {
                 setForm(EMPTY_SPACE)
+                setByHand(false)
                 setDialogOpen(true)
               }}
             >
-              Add space
+              Add bay
             </Button>
           ) : undefined
         }
       />
 
-      {occupancy ? <OccupancyStrip occupancy={occupancy} /> : null}
+      {canManage && proposed.length > 0 ? (
+        <div className="place-bar">
+          <span className="quiet">{proposed.length === 1 ? '1 new bay is' : `${proposed.length} new bays are`} waiting to be confirmed.</span>
+          <Button variant="outlined" startIcon={<VerifiedRoundedIcon />} disabled={confirmAllMutation.isPending} onClick={() => confirmAllMutation.mutate(proposed.map((space) => space.id))}>
+            {confirmAllMutation.isPending ? 'Confirming…' : proposed.length === 1 ? 'Confirm it' : `Confirm all ${proposed.length}`}
+          </Button>
+        </div>
+      ) : null}
 
-      {/* Operator mode: the same HoloLot scene, with per-bay actions. */}
       {spaces.length > 0 ? (
-        <HoloLot
-          siteId={zone?.siteId ?? 0}
+        <OperatorLot
           zoneId={id}
           zoneName={zone?.name}
-          bays={toHoloLotBays(spaces)}
-          selectedBayId={selectedSpaceId}
-          onSelectBay={(bay) => setSelectedSpaceId(bay ? bay.id : null)}
-          selectableStatuses={['AVAILABLE', 'OCCUPIED', 'RESERVED', 'OUT_OF_SERVICE']}
-          sweepTrigger={changed.trigger}
-          changedBayId={changed.bayId}
-          height={460}
-        />
-      ) : null}
-
-      {selectedSpace ? (
-        <OperatorBaySheet
-          space={selectedSpace}
-          canManage={canManage}
-          busy={occupancyMutation.isPending}
-          onMarkOccupied={() =>
-            occupancyMutation.mutate({ spaceId: selectedSpace.id, state: 'OCCUPIED' })
+          spaces={spaces}
+          selectedId={selectedSpaceId}
+          onSelect={setSelectedSpaceId}
+          height={{ xs: 460, md: 520 }}
+          extra={
+            canManage
+              ? (space) => (
+                  <IconButton
+                    size="small"
+                    aria-label={`More for bay ${space.code ?? space.id}`}
+                    onClick={(event) => {
+                      setMenuAnchor(event.currentTarget)
+                      setMenuSpace(space)
+                    }}
+                  >
+                    <MoreVertRoundedIcon fontSize="small" />
+                  </IconButton>
+                )
+              : undefined
           }
-          onMarkVacant={() => occupancyMutation.mutate({ spaceId: selectedSpace.id, state: 'VACANT' })}
-          onOutOfService={async () => {
-            const ok = await confirm({
-              title: 'Take bay out of service?',
-              message: `${selectedSpace.code ?? selectedSpace.id} will stop accepting bookings until it is returned to service.`,
-              confirmLabel: 'Out of service',
-            })
-            if (ok) operationalStateMutation.mutate({ spaceId: selectedSpace.id, state: 'OUT_OF_SERVICE' })
-          }}
-          onClose={() => setSelectedSpaceId(null)}
         />
-      ) : null}
-
-      {spaces.length === 0 ? (
-        <Card>
-          <CardContent>
-            <Typography color="text.secondary">
-              No spaces in this zone yet. Add spaces manually, or (for unstructured areas) add
-              proposed spaces to be verified.
-            </Typography>
-          </CardContent>
-        </Card>
       ) : (
-        <Grid container spacing={2}>
-          {spaces.map((space) => (
-            <Grid item xs={6} sm={4} md={3} lg={2} key={space.id}>
-              <Card
-                sx={{
-                  bgcolor: STATUS_BG[space.status],
-                  border: '1px solid',
-                  borderColor: 'divider',
-                }}
-              >
-                <CardContent sx={{ pb: '12px !important' }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                    <SpaceIdentity code={space.code} label={space.label} />
-                    {canManage && (
-                      <IconButton
-                        size="small"
-                        onClick={(event) => {
-                          setMenuAnchor(event.currentTarget)
-                          setMenuSpace(space)
-                        }}
-                      >
-                        <MoreVertRoundedIcon fontSize="small" />
-                      </IconButton>
-                    )}
-                  </Stack>
-
-                  <Stack spacing={0.8} sx={{ mt: 1 }}>
-                    <StatusChip kind="space" value={space.status} variant="filled" />
-                    {space.verificationStatus !== 'VERIFIED' && (
-                      <StatusChip kind="verification" value={space.verificationStatus} />
-                    )}
-                  </Stack>
-
-                  {canManage && (
-                    <Stack direction="row" spacing={0.5} sx={{ mt: 1.5 }}>
-                      <Tooltip title="Mark occupied">
-                        <Button
-                          size="small"
-                          color="error"
-                          variant="outlined"
-                          onClick={() => occupancyMutation.mutate({ spaceId: space.id, state: 'OCCUPIED' })}
-                          disabled={
-                            space.occupancyState === 'OCCUPIED' || space.operationalState !== 'IN_SERVICE'
-                          }
-                          sx={{ minWidth: 0, px: 1 }}
-                        >
-                          In
-                        </Button>
-                      </Tooltip>
-                      <Tooltip title="Mark vacant">
-                        <Button
-                          size="small"
-                          color="success"
-                          variant="outlined"
-                          onClick={() => occupancyMutation.mutate({ spaceId: space.id, state: 'VACANT' })}
-                          disabled={
-                            space.occupancyState !== 'OCCUPIED' || space.operationalState !== 'IN_SERVICE'
-                          }
-                          sx={{ minWidth: 0, px: 1 }}
-                        >
-                          Out
-                        </Button>
-                      </Tooltip>
-                    </Stack>
-                  )}
-                </CardContent>
-              </Card>
-            </Grid>
-          ))}
-        </Grid>
+        <EmptyState title="No bays here yet" subtitle="Add them one by one, or bring them in from a photo with Camera check." />
       )}
 
+      {spaces.length > 0 ? (
+        <div className="bay-list" role="group" aria-label="All bays">
+          {[...spaces]
+            .sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', undefined, { numeric: true }))
+            .map((space) => {
+              const key = space.verificationStatus === 'PROPOSED' ? 'proposed' : statusKeyFor(space.status)
+              return (
+                <button key={space.id} type="button" aria-pressed={space.id === selectedSpaceId} title={STATUS_LABEL[key]} onClick={() => setSelectedSpaceId(space.id === selectedSpaceId ? null : space.id)}>
+                  <span style={{ background: `var(--color-status-${key})` }} />
+                  {space.code ?? `#${space.id}`}
+                  <span className="sr-only">, {STATUS_LABEL[key]}</span>
+                </button>
+              )
+            })}
+        </div>
+      ) : null}
+
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
-        <MenuItem onClick={() => menuSpace && openEdit(menuSpace)}>Edit space</MenuItem>
+        <MenuItem onClick={() => menuSpace && openEdit(menuSpace)}>Edit bay</MenuItem>
         {menuSpace?.verificationStatus === 'PROPOSED' ? (
           <>
             <MenuItem
@@ -374,7 +288,7 @@ export default function ZoneDetailPage() {
               }}
             >
               <VerifiedRoundedIcon fontSize="small" sx={{ mr: 1 }} />
-              Verify
+              Confirm bay
             </MenuItem>
             <MenuItem
               onClick={() => {
@@ -383,7 +297,7 @@ export default function ZoneDetailPage() {
               }}
             >
               <CancelRoundedIcon fontSize="small" sx={{ mr: 1 }} />
-              Reject
+              Reject bay
             </MenuItem>
           </>
         ) : (
@@ -400,12 +314,12 @@ export default function ZoneDetailPage() {
             {menuSpace?.operationalState !== 'IN_SERVICE' ? (
               <>
                 <CheckCircleRoundedIcon fontSize="small" sx={{ mr: 1 }} />
-                Restore service
+                Open bay
               </>
             ) : (
               <>
                 <BlockRoundedIcon fontSize="small" sx={{ mr: 1 }} />
-                Out of service
+                Close bay
               </>
             )}
           </MenuItem>
@@ -417,9 +331,9 @@ export default function ZoneDetailPage() {
             if (
               target &&
               (await confirm({
-                title: `Delete space ${target.code ?? ''}?`,
+                title: `Delete bay ${target.code ?? ''}?`,
                 message:
-                  'The space is removed permanently. Spaces with occupancy history or bookings cannot be deleted - set them out of service instead.',
+                  'It is removed for good. A bay with past stays or bookings cannot be deleted; close it instead.',
                 confirmLabel: 'Delete',
               }))
             ) {
@@ -433,81 +347,37 @@ export default function ZoneDetailPage() {
       </Menu>
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>{form.id ? 'Edit space' : 'New parking space'}</DialogTitle>
+        <DialogTitle>{form.id ? 'Edit bay' : 'New bay'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                label="Code"
-                value={form.code}
-                onChange={(event) => setForm({ ...form, code: event.target.value })}
-                fullWidth
-                helperText="Leave blank to keep as proposed"
-              />
-              <TextField
-                label="Label"
-                value={form.label}
-                onChange={(event) => setForm({ ...form, label: event.target.value })}
-                fullWidth
-              />
+          <Stack spacing={5} sx={{ mt: 2 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
+              <TextField label="Bay number" value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} helperText={form.id ? undefined : 'Leave it empty to number it for you'} fullWidth />
+              <TextField label="Note" value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} helperText="For example: near the lift" fullWidth />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                label="Position X"
-                type="number"
-                value={form.positionX}
-                onChange={(event) => setForm({ ...form, positionX: event.target.value })}
-                fullWidth
-              />
-              <TextField
-                label="Position Y"
-                type="number"
-                value={form.positionY}
-                onChange={(event) => setForm({ ...form, positionY: event.target.value })}
-                fullWidth
-              />
-            </Stack>
-            <TextField
-              label="Polygon"
-              value={form.polygon}
-              onChange={(event) => setForm({ ...form, polygon: event.target.value })}
-              fullWidth
-              helperText="e.g. [40,80 125,80 125,180 40,180] for irregular areas"
-            />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                select
-                label="Operational state"
-                value={form.operationalState}
-                onChange={(event) =>
-                  setForm({ ...form, operationalState: event.target.value as OperationalState })
-                }
-                fullWidth
-              >
-                {['IN_SERVICE', 'OUT_OF_SERVICE', 'MAINTENANCE'].map((state) => (
-                  <MenuItem key={state} value={state}>
-                    {state.replaceAll('_', ' ')}
-                  </MenuItem>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
+              <TextField select label="This bay is" value={form.operationalState} onChange={(event) => setForm({ ...form, operationalState: event.target.value as OperationalState })} fullWidth>
+                {STATE_CHOICES.map(([value, name]) => (
+                  <MenuItem key={value} value={value}>{name}</MenuItem>
                 ))}
               </TextField>
-              <TextField
-                select
-                label="Verification"
-                value={form.verificationStatus}
-                onChange={(event) =>
-                  setForm({ ...form, verificationStatus: event.target.value as VerificationStatus })
-                }
-                fullWidth
-              >
-                {['PROPOSED', 'VERIFIED', 'REJECTED'].map((status) => (
-                  <MenuItem key={status} value={status}>
-                    {status}
-                  </MenuItem>
+              <TextField select label="Checked on site" value={form.verificationStatus} onChange={(event) => setForm({ ...form, verificationStatus: event.target.value as VerificationStatus })} fullWidth>
+                {CHECK_CHOICES.map(([value, name]) => (
+                  <MenuItem key={value} value={value}>{name}</MenuItem>
                 ))}
               </TextField>
             </Stack>
-            {zone?.type === 'UNSTRUCTURED' && (
-              <Chip size="small" label="Unstructured zone — use polygon + position" variant="outlined" />
+            {byHand ? (
+              <>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
+                  <TextField label="Across" type="number" value={form.positionX} onChange={(event) => setForm({ ...form, positionX: event.target.value })} fullWidth />
+                  <TextField label="Down" type="number" value={form.positionY} onChange={(event) => setForm({ ...form, positionY: event.target.value })} fullWidth />
+                </Stack>
+                <TextField label="Corners" value={form.polygon} onChange={(event) => setForm({ ...form, polygon: event.target.value })} helperText="For example: 40,80 125,80 125,180 40,180" fullWidth />
+              </>
+            ) : (
+              <Button size="small" onClick={() => setByHand(true)} sx={{ alignSelf: 'flex-start', ml: -2 }}>
+                Set its position by hand
+              </Button>
             )}
           </Stack>
         </DialogContent>
@@ -521,17 +391,6 @@ export default function ZoneDetailPage() {
         </DialogActions>
       </Dialog>
       {confirmDialog}
-    </div>
-  )
-}
-
-function SpaceIdentity({ code, label }: { code?: string | null; label?: string | null }) {
-  return (
-    <div style={{ minWidth: 0 }}>
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 600, letterSpacing: '0.03em' }}>
-        {code ?? '—'}
-      </div>
-      {label ? <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{label}</div> : null}
     </div>
   )
 }

@@ -2,12 +2,10 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   MenuItem,
   Stack,
   Table,
@@ -17,12 +15,10 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Tooltip,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useSnackbar } from 'notistack'
+import RowActions from '../components/RowActions'
 import PageHeader from '../components/PageHeader'
 import LoadingState from '../components/LoadingState'
 import EmptyState from '../components/EmptyState'
@@ -48,6 +44,8 @@ interface VehicleForm {
 }
 
 const EMPTY: VehicleForm = { ownerId: '', plateNumber: '', make: '', model: '', color: '', type: 'CAR' }
+
+const TYPE_LABEL: Record<Vehicle['type'], string> = { CAR: 'Car', EV: 'Electric', SUV: 'SUV', BIKE: 'Bike', TRUCK: 'Truck', OTHER: 'Other' }
 
 export default function VehiclesPage() {
   const queryClient = useQueryClient()
@@ -106,12 +104,14 @@ export default function VehiclesPage() {
   }
 
   const vehicles = vehiclesQuery.data ?? []
+  const remove = async (vehicle: Vehicle) => {
+    if (await confirm({ title: `Remove ${vehicle.plateNumber}?`, message: 'Past bookings keep it on record, but it can no longer be booked with.', confirmLabel: 'Remove' })) deleteMutation.mutate(vehicle.id)
+  }
 
   return (
     <div>
       <PageHeader
-        title="Vehicles"
-        subtitle="Registered vehicles and their owners."
+        title={isStaff ? 'Vehicles' : 'My vehicles'}
         action={
           <Button
             variant="contained"
@@ -121,7 +121,7 @@ export default function VehiclesPage() {
               setOpen(true)
             }}
           >
-            New vehicle
+            {isStaff ? 'New vehicle' : 'Add a car'}
           </Button>
         }
       />
@@ -131,7 +131,25 @@ export default function VehiclesPage() {
       ) : vehiclesQuery.isError ? (
         <ErrorState subtitle={apiErrorMessage(vehiclesQuery.error)} onRetry={() => vehiclesQuery.refetch()} />
       ) : vehicles.length === 0 ? (
-        <EmptyState title="No vehicles" subtitle="Register a vehicle to use it in reservations." />
+        <EmptyState title={isStaff ? 'No vehicles yet' : 'No car yet'} subtitle="Add one, so the gate knows it when it arrives." />
+      ) : !isStaff ? (
+        <ul className="cars">
+          {vehicles.map((vehicle) => (
+            <li key={vehicle.id}>
+              <span className="plate">
+                <i aria-hidden>IND</i>
+                {vehicle.plateNumber}
+              </span>
+              <div>
+                <span>
+                  {[vehicle.make, vehicle.model].filter(Boolean).join(' ') || 'Your car'}
+                  <small>{[vehicle.color, TYPE_LABEL[vehicle.type]].filter(Boolean).join(', ')}</small>
+                </span>
+                <RowActions name={vehicle.plateNumber} onEdit={() => edit(vehicle)} onDelete={() => void remove(vehicle)} />
+              </div>
+            </li>
+          ))}
+        </ul>
       ) : (
         <TableContainer>
           <Table>
@@ -148,28 +166,23 @@ export default function VehiclesPage() {
             <TableBody>
               {vehicles.map((vehicle) => (
                 <TableRow key={vehicle.id} hover>
-                  <TableCell sx={{ fontWeight: 600 }}>{vehicle.plateNumber}</TableCell>
+                  <TableCell>
+                    <b className="mono">{vehicle.plateNumber}</b>
+                  </TableCell>
                   <TableCell>{vehicle.ownerName}</TableCell>
                   <TableCell>
                     {vehicle.make} {vehicle.model}
                   </TableCell>
                   <TableCell>{vehicle.color ?? '—'}</TableCell>
                   <TableCell>
-                    <Chip size="small" variant="outlined" label={vehicle.type} />
+                    {TYPE_LABEL[vehicle.type]}
                   </TableCell>
                   <TableCell align="right">
-                    <IconButton size="small" onClick={() => edit(vehicle)}>
-                      <EditRoundedIcon fontSize="small" />
-                    </IconButton>
-                    <Tooltip title="Delete">
-                      <IconButton size="small" color="error" onClick={async () => {
-                          if (await confirm({ title: 'Remove vehicle?', message: `${vehicle.plateNumber} will be removed. Vehicles used in past bookings are kept on record but hidden.`, confirmLabel: 'Delete' })) {
-                            deleteMutation.mutate(vehicle.id)
-                          }
-                        }}>
-                        <DeleteOutlineRoundedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    <RowActions
+                      name={vehicle.plateNumber}
+                      onEdit={() => edit(vehicle)}
+                      onDelete={() => void remove(vehicle)}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
@@ -181,7 +194,7 @@ export default function VehiclesPage() {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{form.id ? 'Edit vehicle' : 'New vehicle'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+          <Stack spacing={5} sx={{ mt: 2 }}>
             {isStaff && (
               <TextField
                 select
@@ -207,7 +220,7 @@ export default function VehiclesPage() {
               helperText={plateError ?? 'e.g. TS09 AB 1234'}
               inputProps={{ maxLength: 30 }}
             />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Make"
                 value={form.make}
@@ -221,7 +234,7 @@ export default function VehiclesPage() {
                 fullWidth
               />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Color"
                 value={form.color}

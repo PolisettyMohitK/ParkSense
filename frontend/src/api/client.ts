@@ -33,6 +33,11 @@ export const client = axios.create({
 
 client.interceptors.request.use((config) => {
   const token = localStorage.getItem(TOKEN_KEY)
+  if (token?.startsWith('demo.')) {
+    // Demo sessions are answered in the browser (src/demo); nothing leaves the device.
+    config.adapter = async (request) => (await import('../demo/adapter')).demoAdapter(request)
+    return config
+  }
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }

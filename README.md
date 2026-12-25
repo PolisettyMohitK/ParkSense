@@ -1,7 +1,36 @@
-# ParkSense — Parking Management Platform
+# ParkSense
 
-Configurable, real-time parking management and analytics platform. Java full-stack
-(Spring Boot + React web + Expo mobile) with a Python computer-vision service.
+**Every bay, live.** ParkSense shows which parking bays are free, lets drivers book the exact
+one they want, and gives the people running the site one place to see and manage it all.
+
+[Open the app](https://parksense-7am.pages.dev) and press *Try it as a driver* or *Try it as an
+operator*. No account needed: the demo runs in your browser with sample data.
+
+![ParkSense home page: a 3D car park with free bays lit green and taken bays lit red](frontend/public/home/share.jpg)
+
+Designed and built by Mohit Polisetty.
+
+## What it does
+
+**For drivers**
+- Find a place on the city map, with free bays and prices as they are now
+- Pick the exact bay on a 3D plan, choose the hours and see the price
+- Show the pass at the gate, watch the cost while parked, pay and keep the receipt
+
+**For the people running the site**
+- Live map: every bay as it is, with cars arriving and leaving
+- Gate: scan or type a code and get one clear answer; let walk-ins in with one press
+- Camera check: take a photo of the car park and every bay is read at once, in the browser
+- Site survey: walk an empty plot with a phone and get a measured plan with bays
+- Dashboard and analytics: what is free, what came in today, when it gets busy
+- Sites, zones, bays, devices, vehicles and people, with separate rights for admins, managers
+  and drivers
+
+![The operator dashboard](frontend/public/home/desk-dark.webp)
+
+Payments are simulated. No money moves.
+
+## How it is built
 
 ```
 Browser (React + TS) ─┐
@@ -10,39 +39,26 @@ Mobile (Expo / RN) ───┘                      ▲
                     occupancy events from CAMERA / SENSOR / MANUAL / QR / PHOTO
 ```
 
-- `backend/` — Java 21 + Spring Boot 3.2: domain, REST API, JWT security, WebSocket, analytics (source of truth)
-- `frontend/` — React 18 + TypeScript + Vite + MUI, Redux Toolkit, TanStack Query, Recharts, STOMP
-- `mobile/` — Expo (React Native) + TypeScript: role-aware app (driver + manager), secure token storage, biometric lock, camera capture
-- `vision-service/` — Python + OpenCV: slot proposal and occupancy detection over HTTP
-- `infrastructure/` — Docker & nginx
-- `docs/` — architecture, camera algorithm, ER diagram, API spec, changelog
-- `tests/` — cross-service integration tests (future)
+| Folder | What is in it |
+|---|---|
+| `backend/` | Java 21, Spring Boot 3.2: domain, REST API, JWT security, WebSocket, analytics. The source of truth |
+| `frontend/` | React 18, TypeScript, Vite, MUI, Redux Toolkit, TanStack Query, three.js, Recharts |
+| `mobile/` | Expo (React Native): driver and manager app, secure token storage, biometric lock |
+| `vision-service/` | Python, OpenCV: bay reading, bay proposals and the site survey |
+| `infrastructure/` | Docker and nginx |
+| `docs/` | Architecture, camera method, survey, database, API, design language, changelog |
 
-## Features
-
-- Organizations → Sites → Zones → Spaces hierarchy
-- Structured **and** unstructured (image-mapped, proposed→verified) parking
-- Append-only occupancy events from multiple sources; derived space status
-- Parking **sessions** (real stays) auto-opened and closed from occupancy, with duration
-- Real-time updates over WebSocket (dashboards and map refresh live)
-- Reservations with optional/auto space assignment, overlap protection, a price quote,
-  driver self check-in/check-out, automatic no-show expiry, and simulated payment
-  (sessions settle by card/UPI/wallet/cash)
-- **Camera pipeline**: slot proposal (painted-line detection or grid) and occupancy
-  detection (reference difference or texture), with idempotent event ingestion
-- **In-app camera page** (ADMIN/MANAGER): upload a lot photo, preview proposed slots
-  overlaid, import them as PROPOSED spaces, or detect and push occupancy events
-- Analytics: utilization over time, peak day/hour heat map, KPIs
-- JWT auth with **enforced** ADMIN / MANAGER / USER roles and per-owner scoping
-- **Mobile app** (Expo Go): booking, live map, sessions, vehicles, manager occupancy,
-  camera capture, admin, biometric lock — see `mobile/README.md`
-- **Driver marketplace**: places (cafés, malls, offices…) listed across all organizations,
-  searchable and sorted by proximity with live availability — mobile **Explore** and web
-  `/explore`
-- **Apple-style light & dark themes** on mobile and web, following the system setting with
-  a manual override
-- Demo seed data in dev (fictional venues across Hyderabad: Jubilee Hills, Inorbit
-  Mall Cyberabad, Sarath City Capital Mall, and more)
+Things worth a look:
+- **Reading a photo without a model to download** (`frontend/src/vision/`): each bay is
+  straightened and measured against the bare ground of the same picture. 334 of 336 bays right
+  on test pictures it had never seen, all of them computer-made. See
+  [camera-algorithm.md](docs/architecture/camera-algorithm.md).
+- **The 3D plan** (`frontend/src/three/`): any set of bays becomes a lot, and cars find their own
+  way in and out. Built in code, no 3D files.
+- **The demo** (`frontend/src/demo/`): the backend's booking, pricing and occupancy rules running
+  in the browser, so the whole app can be tried without a server.
+- **Occupancy is a log**: every change is an event from a camera, sensor or person. Bay status and
+  stays follow from it, and the same event sent twice counts once.
 
 ## Quick start (development)
 
@@ -67,7 +83,8 @@ Prerequisites: JDK 21, Maven, Node 18+, Docker.
    npm install
    npm run dev
    ```
-   Runs on `http://localhost:5173` and proxies `/api` + `/ws` to the backend.
+   Runs on `http://localhost:5173` and proxies `/api` + `/ws` to the backend. The demo works
+   without the backend.
 
 5. **Vision service (optional — camera algorithm)**
    ```bash
@@ -144,9 +161,9 @@ For the hosted setup (Aiven MySQL + Render + Cloudflare Pages), see
 - `docs/database/er-diagram.md`
 - `docs/api/api-specification.md` — endpoints + role matrix
 - `docs/CHANGELOG.md` — running build log
+- `docs/architecture/site-survey.md` — measuring a plot and laying out bays
+- `docs/design/stark-minimal.md` — design language and components
 
-## Scope note
+## Credits
 
-This build is software-only. There is no camera/hardware integration; manual occupancy
-updates use the exact same event interface a camera or sensor would, so detection services
-can be plugged in later without changing the core platform.
+Map data © OpenStreetMap contributors. Fonts: Inter and JetBrains Mono (SIL Open Font License).

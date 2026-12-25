@@ -7,6 +7,11 @@ import MenuRoundedIcon from '@mui/icons-material/MenuRounded'
 import { glass } from '../theme'
 import { useColorMode } from '../theme/ColorModeProvider'
 import { AppearanceMenu, AccountMenu } from './TopBarMenus'
+import DemoChip from './DemoChip'
+import NoticeBell from './NoticeBell'
+import QuickSearch from './QuickSearch'
+import type { RailItem } from './RailSidebar'
+import { LogoMark } from '../components/Logo'
 import { useNavigate } from 'react-router-dom'
 
 export interface TopBarUser {
@@ -23,14 +28,18 @@ export default function TopBar({
   title,
   scrolled,
   isDesktop,
+  showMenu,
   user,
+  items,
   onOpenNav,
   onLogout,
 }: {
   title: string
   scrolled: boolean
   isDesktop: boolean
+  showMenu: boolean
   user?: TopBarUser
+  items: RailItem[]
   onOpenNav: () => void
   onLogout: () => void
 }) {
@@ -55,8 +64,9 @@ export default function TopBar({
 
   return (
     <header style={barStyle}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ height: 64, px: { xs: 2, md: 4 } }}>
-        {!isDesktop ? (
+      <Stack direction="row" alignItems="center" spacing={{ xs: 1, sm: 1.5 }} sx={{ height: 64, px: { xs: 2, md: 4 } }}>
+        {!isDesktop ? <LogoMark size={24} /> : null}
+        {showMenu ? (
           <IconButton size="small" aria-label="Open navigation" onClick={onOpenNav}>
             <MenuRoundedIcon fontSize="small" />
           </IconButton>
@@ -64,11 +74,9 @@ export default function TopBar({
 
         <span
           style={{
-            fontSize: 11,
-            lineHeight: 1.27,
-            fontWeight: 600,
-            letterSpacing: '0.12em',
-            textTransform: 'uppercase',
+            fontSize: 14,
+            lineHeight: 1.4,
+            fontWeight: 500,
             color: theme.palette.text.secondary,
             flexGrow: 1,
             minWidth: 0,
@@ -79,6 +87,12 @@ export default function TopBar({
         >
           {title}
         </span>
+
+        <QuickSearch items={items} driver={user?.role === 'USER'} compact={!isDesktop} />
+
+        <DemoChip role={user?.role} onSignIn={onLogout} />
+
+        <NoticeBell />
 
         <Tooltip title="Appearance">
           <IconButton

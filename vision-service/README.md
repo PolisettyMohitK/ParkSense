@@ -8,10 +8,13 @@ Classical computer vision (OpenCV), no trained model required.
 1. **Proposes parking slots** from a photo — by detecting painted divider lines,
    or by proposing a grid over a region of interest for unmarked areas. Proposals
    become PROPOSED spaces that staff verify in the platform.
-2. **Classifies occupancy** per slot — comparing against a reference photo of the
-   empty lot (best), or using edge/texture analysis when no reference exists.
+2. **Classifies occupancy** per slot: each bay is straightened and measured against the
+   bare ground of the same picture, or against a photo of the empty lot when there is one.
+   The web app runs the same method in the browser, so it does not need this service.
 3. **Pushes occupancy events** to the backend with an idempotency key, so repeated
    frames never create duplicate events.
+4. **Measures a plot** from a phone walk and lays out bays on it
+   (`docs/architecture/site-survey.md`).
 
 See `docs/architecture/camera-algorithm.md` for the full algorithm.
 

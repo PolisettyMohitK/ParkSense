@@ -22,7 +22,6 @@ import {
   TableRow,
   TextField,
   Tooltip,
-  Typography,
   useMediaQuery,
   useTheme,
 } from '@mui/material'
@@ -174,8 +173,7 @@ export default function SitesPage() {
   return (
     <div>
       <PageHeader
-        title="Parking sites"
-        subtitle="Venues drivers can find on Explore: location, tariff and amenities."
+        title="Sites"
         action={
           <Button
             variant="contained"
@@ -214,12 +212,10 @@ export default function SitesPage() {
               {sites.map((site) => (
                 <TableRow key={site.id} hover>
                   <TableCell>
-                    <Typography variant="body2" fontWeight={600}>
-                      {site.name}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {site.code}
-                    </Typography>
+                    <span className="two-line">
+                      <b>{site.name}</b>
+                      <small className="mono">{site.code}</small>
+                    </span>
                   </TableCell>
                   <TableCell>{site.category ? CATEGORY_LABEL[site.category] : '—'}</TableCell>
                   <TableCell>{site.organizationName}</TableCell>
@@ -228,15 +224,10 @@ export default function SitesPage() {
                     {site.hourlyRate && Number(site.hourlyRate) > 0 ? `${formatMoney(Number(site.hourlyRate))}/h` : 'Free'}
                   </TableCell>
                   <TableCell>
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      color={site.active ? 'success' : 'default'}
-                      label={site.active ? 'Listed' : 'Hidden'}
-                    />
+                    {site.active ? 'Listed' : <Chip size="small" label="Hidden" variant="outlined" />}
                   </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    <Tooltip title="2.5D surveys">
+                    <Tooltip title="Site survey">
                       <IconButton size="small" component={RouterLink} to={`/admin/sites/${site.id}/surveys`}>
                         <ViewInArRoundedIcon fontSize="small" />
                       </IconButton>
@@ -285,8 +276,8 @@ export default function SitesPage() {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth fullScreen={fullScreen}>
         <DialogTitle>{form.id ? 'Edit site' : 'New parking site'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          <Stack spacing={5} sx={{ mt: 2 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 select
                 label="Organization"
@@ -315,7 +306,7 @@ export default function SitesPage() {
                 ))}
               </TextField>
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Name"
                 value={form.name}
@@ -334,7 +325,7 @@ export default function SitesPage() {
                 helperText="Unique within the organization"
               />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Address"
                 value={form.address}
@@ -350,7 +341,7 @@ export default function SitesPage() {
                 inputProps={{ maxLength: 100 }}
               />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Latitude"
                 value={form.latitude}
@@ -370,14 +361,14 @@ export default function SitesPage() {
                 inputProps={{ inputMode: 'decimal' }}
               />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Hourly rate"
                 value={form.hourlyRate}
                 onChange={(event) => setForm({ ...form, hourlyRate: event.target.value })}
                 fullWidth
                 error={Boolean(rateError)}
-                helperText={rateError ?? 'Leave empty for complimentary parking'}
+                helperText={rateError ?? 'Leave empty if parking is free'}
                 InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }}
                 inputProps={{ inputMode: 'decimal' }}
               />

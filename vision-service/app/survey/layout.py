@@ -16,7 +16,8 @@ from shapely.geometry import Point, Polygon, box
 
 from .profiles import ParkingProfile
 
-MIN_BAY_COVERAGE = 0.60
+# A bay with a corner missing is no use to a driver, so nearly all of it must be clear ground.
+MIN_BAY_COVERAGE = 0.95
 MIN_AISLE_AREA_M2 = 1.5
 ENTRY_REACH_M = 2.0
 
@@ -33,6 +34,13 @@ class LayoutResult:
     alternatives: list[dict]
 
 
+def _parts(shape) -> list[Polygon]:
+    """The separate pieces of a cut shape: a tree or a wall can split one strip into several."""
+    if isinstance(shape, Polygon):
+        return [] if shape.is_empty else [shape]
+    return [part for part in getattr(shape, "geoms", []) if isinstance(part, Polygon) and not part.is_empty]
+
+
 def _tile(rotated: Polygon, profile: ParkingProfile) -> tuple[list[Polygon], list[Polygon]]:
     min_x, min_y, max_x, max_y = rotated.bounds
     bays: list[Polygon] = []
@@ -45,16 +53,13 @@ def _tile(rotated: Polygon, profile: ParkingProfile) -> tuple[list[Polygon], lis
         x = min_x
         while x + profile.bay_width_m <= max_x + 1e-6:
             cell = box(x, y, x + profile.bay_width_m, y + profile.bay_length_m)
-            piece = rotated.intersection(cell)
-            if not piece.is_empty and piece.area >= MIN_BAY_COVERAGE * cell.area:
-                bays.append(piece)
+            if rotated.intersection(cell).area >= MIN_BAY_COVERAGE * cell.area:
+                bays.append(cell)
             x += profile.bay_width_m
 
         # Aisle after the row
         aisle = box(min_x, y + profile.bay_length_m, max_x, min(y + period, max_y))
-        piece = rotated.intersection(aisle)
-        if not piece.is_empty and piece.area >= MIN_AISLE_AREA_M2:
-            aisles.append(piece)
+        aisles.extend(part for part in _parts(rotated.intersection(aisle)) if part.area >= MIN_AISLE_AREA_M2)
 
         y += period
 
@@ -128,6 +133,16 @@ def generate_layout(
     return best
 
 
+def _row_name(index: int) -> str:
+    """A, B … Z, AA, AB …"""
+    name = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        name = chr(ord("A") + rest) + name
+    return name
+
+
 def bay_labels(bays: list[Polygon], row_tolerance: float = 1.5) -> list[str]:
     """Assign reading-order codes such as A01, A02, B01 …"""
     indexed = list(enumerate(bays))
@@ -142,12 +157,10 @@ def bay_labels(bays: list[Polygon], row_tolerance: float = 1.5) -> list[str]:
             rows.append([(index, bay)])
 
     labels = [""] * len(bays)
-    letter = ord("A")
-    for row in rows:
+    for number, row in enumerate(rows):
         row.sort(key=lambda item: item[1].centroid.x)
         for position, (index, _) in enumerate(row, start=1):
-            labels[index] = f"{chr(letter)}{position:02d}"
-        letter += 1
+            labels[index] = f"{_row_name(number)}{position:02d}"
     return labels
 
 

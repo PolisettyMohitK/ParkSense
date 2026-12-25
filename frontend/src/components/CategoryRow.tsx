@@ -34,6 +34,7 @@ export default function CategoryRow<T extends string>({
 }
 
 const row: CSSProperties = {
+  minWidth: 0,
   display: 'flex',
   gap: 8,
   overflowX: 'auto',
@@ -47,12 +48,12 @@ const chip = (theme: Theme, active: boolean): CSSProperties => ({
   flexShrink: 0,
   padding: '6px 12px',
   borderRadius: 999,
-  border: `1px solid ${active ? theme.stark.holo : theme.stark.hairline}`,
-  background: active ? theme.stark.holoSoft : 'transparent',
-  color: active ? theme.stark.holo : theme.palette.text.secondary,
+  border: `1px solid ${active ? theme.palette.text.primary : theme.stark.hairlineStrong}`,
+  background: active ? theme.palette.text.primary : 'transparent',
+  color: active ? theme.palette.background.default : theme.palette.text.secondary,
   font: 'inherit',
   fontSize: 13,
-  fontWeight: active ? 600 : 400,
+  fontWeight: 500,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
   transition: 'border-color 120ms cubic-bezier(0.2,0.8,0.2,1), color 120ms, background-color 120ms',

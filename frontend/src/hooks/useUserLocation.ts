@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-/** Central Hyderabad (Jubilee Hills) - used until the browser shares a real position. */
-export const DEFAULT_LOCATION = { latitude: 17.4325, longitude: 78.4072 }
+/** Jubilee Hills Check Post, in the middle of the venues - used until the browser shares a real position. */
+export const DEFAULT_LOCATION = { latitude: 17.4283, longitude: 78.4138 }
 
 export interface UserLocation {
   latitude: number

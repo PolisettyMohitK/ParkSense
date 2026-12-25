@@ -56,7 +56,7 @@ export default function Rail({
           bottom: { xs: 12, sm: 16 },
           left: { xs: 12, sm: 16 },
           p: 2,
-          borderRadius: radius.panel,
+          borderRadius: `${radius.panel}px`,
           border: `1px solid ${theme.stark.hairline}`,
           backgroundColor: theme.stark.surface,
           overflowY: 'auto',

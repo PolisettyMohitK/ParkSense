@@ -57,13 +57,23 @@ those cases the report recommends measuring one edge with a tape.
   pipeline runs on depth fusion alone (CPU, seconds on the synthetic plot).
 - **Grounded-SAM-2 / VGGT** labelling and dense geometry (GPU).
 - **Native AR capture** (ARKit scene depth / ARCore Depth) via an Expo dev build.
-- **Backend import**: creating PROPOSED spaces from `layout.geojson`.
-- **2D/3D review UI**.
+
+## In the app
+
+`/admin/sites/:siteId/surveys` shows the measured plan as a 3D lot, with size, slope and
+how far the measurement can be trusted. Switching between cars, two-wheelers and buses
+lays the plot out again. **Add these bays** creates them as PROPOSED spaces in the site's
+first zone, with rows named after the ones already there. The zone page confirms them, one
+by one or all at once. The demo carries one survey made by this pipeline from the synthetic
+walk in `tests/synthetic_survey.py`.
+
+A bay is only placed where at least 95% of it is clear ground, and a tree in the driving
+aisle no longer stops the layout.
 
 ## Tests
 
 ```bash
-cd vision-service && .venv/bin/python -m pytest tests -q   # 22 passed
+cd vision-service && .venv/bin/python -m pytest tests -q
 ```
 
 `tests/synthetic_survey.py` renders a known plot into posed depth frames, so the

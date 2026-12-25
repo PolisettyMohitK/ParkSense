@@ -51,9 +51,7 @@ export default function PaymentDialog({
 
   return (
     <Dialog open={open} onClose={loading ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'text.secondary' }}>
-        {title}
-      </DialogTitle>
+      <DialogTitle sx={{ textAlign: 'center', pb: 0, fontSize: 15, fontWeight: 500, color: 'text.secondary' }}>{title}</DialogTitle>
       <DialogContent>
         <div style={amountBlock}>
           <div
@@ -97,7 +95,7 @@ export default function PaymentDialog({
 
         <div style={note(theme)}>
           <LockRoundedIcon sx={{ fontSize: 14, color: 'inherit' }} />
-          <span>Demo checkout — no money is charged.</span>
+          <span>Practice checkout. No money is charged.</span>
         </div>
       </DialogContent>
 
@@ -128,7 +126,7 @@ const descriptionStyle = (theme: Theme): CSSProperties => ({
 })
 
 const meta: CSSProperties = {
-  fontSize: 12,
+  fontSize: 14,
   color: 'var(--color-text-tertiary)',
 }
 

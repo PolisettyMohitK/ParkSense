@@ -1,464 +1,343 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Alert,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  Divider,
-  Grid,
-  MenuItem,
-  Stack,
-  Tab,
-  Tabs,
-  TextField,
-  Typography,
-} from '@mui/material'
-import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded'
-import AutoFixHighRoundedIcon from '@mui/icons-material/AutoFixHighRounded'
+import { useSearchParams } from 'react-router-dom'
+import { Button, IconButton, MenuItem, TextField } from '@mui/material'
+import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import AddPhotoAlternateRoundedIcon from '@mui/icons-material/AddPhotoAlternateRounded'
-import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded'
-import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded'
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
+import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded'
+import VideocamRoundedIcon from '@mui/icons-material/VideocamRounded'
 import { useSnackbar } from 'notistack'
+import BayPhoto, { type MarkedBay } from '../components/BayPhoto'
+import EmptyState from '../components/EmptyState'
+import ErrorState from '../components/ErrorState'
+import HoloLot from '../components/HoloLot'
+import LoadingState from '../components/LoadingState'
 import PageHeader from '../components/PageHeader'
-import { WireframeMark } from '../components/Stark'
-import { spacesApi, zonesApi } from '../api/parking'
-import { occupancyApi } from '../api/occupancy'
 import { apiErrorMessage } from '../api/client'
-import { detectOccupancy, proposeSlots, visionHealth, type DetectResult, type DetectSlot, type ProposeResult } from '../api/vision'
+import { occupancyApi } from '../api/occupancy'
+import { spacesApi, zonesApi } from '../api/parking'
+import { queryKeys } from '../api/queryKeys'
+import { useOccupancyStream } from '../hooks/useOccupancyStream'
+import { parsePositiveInt } from '../utils/format'
+import { readBays, type BayReading, type Quad } from '../vision/detect'
+import { loadPhoto, pixelsOf } from '../vision/photo'
+import { cutRow, planOf, type BayRow } from '../vision/rows'
+import { SAMPLE_FRAMES, SAMPLE_RATIO, SAMPLE_ROWS } from '../vision/samples'
+import type { HoloLotBay } from '../three/HoloLotTypes'
 import type { ParkingSpace } from '../types'
 
-function parsePolygon(raw?: string | null): number[][] | null {
-  if (!raw) return null
+type Source = { kind: 'sample'; key: string; src: string } | { kind: 'file'; src: string; name: string } | { kind: 'live'; stream: MediaStream }
+
+const WATCH_EVERY_MS = 2500
+const START_ROW: BayRow = { count: 5, corners: [[0.15, 0.35], [0.85, 0.35], [0.95, 0.75], [0.05, 0.75]] }
+const viewKey = (zoneId: number) => `parksense.camera.${zoneId}`
+const byCode = (a: ParkingSpace, b: ParkingSpace) => (a.code ?? '').localeCompare(b.code ?? '', undefined, { numeric: true })
+
+function savedRows(zoneId: number): BayRow[] | null {
   try {
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed) && parsed.length >= 3 && Array.isArray(parsed[0])) {
-      return parsed as number[][]
-    }
+    const rows = JSON.parse(localStorage.getItem(viewKey(zoneId)) ?? 'null') as BayRow[] | null
+    return Array.isArray(rows) && rows.length > 0 ? rows : null
   } catch {
-    /* stored polygon is not JSON */
+    return null
   }
-  return null
 }
 
-function slotsFromSpaces(spaces: ParkingSpace[]): DetectSlot[] {
-  const slots: DetectSlot[] = []
-  for (const space of spaces) {
-    if (!space.active) continue
-    const polygon = parsePolygon(space.polygon)
-    if (polygon) {
-      slots.push({ id: space.code ?? `#${space.id}`, space_id: space.id, polygon })
-    } else if (space.positionX != null && space.positionY != null) {
-      const x = space.positionX
-      const y = space.positionY
-      slots.push({
-        id: space.code ?? `#${space.id}`,
-        space_id: space.id,
-        polygon: [
-          [x, y],
-          [x + 84, y],
-          [x + 84, y + 104],
-          [x, y + 104],
-        ],
-      })
-    }
-  }
-  return slots
+/** A14 → A15, and 7 → 8, for bays the picture shows but the area does not have yet. */
+function nextCode(code: string, step: number): string {
+  const match = /^(.*?)(\d+)$/.exec(code)
+  return match ? `${match[1]}${String(Number(match[2]) + step).padStart(match[2].length, '0')}` : `${code || 'B'}${step}`
 }
 
-function CameraIdle() {
-  return (
-    <div
-      style={{
-        minHeight: 320,
-        display: 'grid',
-        placeItems: 'center',
-        textAlign: 'center',
-        color: 'var(--color-text-secondary)',
-      }}
-    >
-      <div style={{ display: 'grid', gap: 10, justifyItems: 'center' }}>
-        <WireframeMark size={120} />
-        <div style={{ fontSize: 15 }}>Choose a photo of the parking area to begin.</div>
-      </div>
-    </div>
-  )
-}
-
+/** A picture on one side, the live lot on the other: what the camera sees becomes what drivers see. */
 export default function CameraPage() {
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
-  const [tab, setTab] = useState<'propose' | 'detect'>('propose')
+  const [params, setParams] = useSearchParams()
+  const [source, setSource] = useState<Source>({ kind: 'sample', key: SAMPLE_FRAMES[0].key, src: SAMPLE_FRAMES[0].src })
+  const [ratio, setRatio] = useState(SAMPLE_RATIO)
+  const [rows, setRows] = useState<BayRow[]>(SAMPLE_ROWS)
+  const [marking, setMarking] = useState(false)
+  const [reading, setReading] = useState<BayReading[] | null>(null)
+  const [turn, setTurn] = useState(0)
+  const [auto, setAuto] = useState(false)
+  const picture = useRef<HTMLImageElement | null>(null)
+  const video = useRef<HTMLVideoElement>(null)
 
-  const zonesQuery = useQuery({ queryKey: ['zones'], queryFn: () => zonesApi.list() })
-  const healthQuery = useQuery({ queryKey: ['vision-health'], queryFn: visionHealth, retry: 0, refetchInterval: 15000 })
-
-  const [zoneId, setZoneId] = useState<number | ''>('')
-  const activeZoneId = zoneId === '' ? (zonesQuery.data?.[0]?.id ?? '') : zoneId
-
-  const spacesQuery = useQuery({
-    queryKey: ['spaces', activeZoneId],
-    queryFn: () => spacesApi.list(activeZoneId as number),
-    enabled: activeZoneId !== '',
+  const zonesQuery = useQuery({ queryKey: queryKeys.zones.list(), queryFn: () => zonesApi.list() })
+  const zones = useMemo(() => zonesQuery.data ?? [], [zonesQuery.data])
+  // Start with an area the size of the sample picture, so it can be tried straight away.
+  const zone = zones.find((item) => item.id === parsePositiveInt(params.get('area'))) ?? zones.find((item) => item.totalSpaces === 14) ?? zones[0]
+  const zoneId = zone?.id
+  const spacesQuery = useQuery({ queryKey: queryKeys.spaces.list(zoneId), queryFn: () => spacesApi.list(zoneId!), enabled: zoneId !== undefined })
+  const spaces = useMemo(() => [...(spacesQuery.data ?? [])].filter((space) => space.code).sort(byCode), [spacesQuery.data])
+  useOccupancyStream((event) => {
+    if (event.zoneId === zoneId) void queryClient.invalidateQueries({ queryKey: queryKeys.spaces.list(zoneId) })
   })
 
-  const [image, setImage] = useState<File | null>(null)
-  const [reference, setReference] = useState<File | null>(null)
-  const [cameraCode, setCameraCode] = useState('CAM-L1')
-  const [mode, setMode] = useState('auto')
-  const [rows, setRows] = useState(3)
-  const [cols, setCols] = useState(4)
-  const [threshold, setThreshold] = useState<string>('')
+  const bays = useMemo<MarkedBay[]>(
+    () =>
+      rows.flatMap(cutRow).map((polygon, i) => ({
+        polygon,
+        code: spaces[i]?.code ?? nextCode(spaces[spaces.length - 1]?.code ?? 'A00', i - spaces.length + 1),
+        fresh: spaces.length > 0 && i >= spaces.length,
+      })),
+    [rows, spaces],
+  )
 
-  const [proposeResult, setProposeResult] = useState<ProposeResult | null>(null)
-  const [detectResult, setDetectResult] = useState<DetectResult | null>(null)
+  const read = useCallback(() => {
+    const from = source.kind === 'live' ? video.current : picture.current
+    if (!from || bays.length === 0 || (from instanceof HTMLVideoElement && from.videoWidth === 0)) return
+    const pixels = pixelsOf(from)
+    setReading(readBays(pixels, bays.map((bay) => ({ id: bay.code, corners: bay.polygon.map(([x, y]) => [x * pixels.width, y * pixels.height]) as Quad }))))
+  }, [source.kind, bays])
 
-  const previewUrl = useMemo(() => (image ? URL.createObjectURL(image) : null), [image])
-  // Release the blob behind the previous preview when the image changes or the page unmounts.
+  // Read again whenever the picture or the marked bays change.
   useEffect(() => {
+    if (source.kind === 'live') return
+    let current = true
+    loadPhoto(source.src)
+      .then((image) => {
+        if (!current) return
+        picture.current = image
+        setRatio(image.naturalWidth / image.naturalHeight)
+        setTurn((value) => value + 1)
+      })
+      .catch((error: Error) => enqueueSnackbar(error.message, { variant: 'error' }))
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl)
+      current = false
+      if (source.kind === 'file') URL.revokeObjectURL(source.src)
     }
-  }, [previewUrl])
+  }, [source, enqueueSnackbar])
+  useEffect(() => {
+    if (source.kind !== 'live' && picture.current) read()
+  }, [read, turn, source.kind])
 
-  const proposeMutation = useMutation({
-    mutationFn: () => proposeSlots(image as File, { mode, rows, cols }),
-    onSuccess: (data) => {
-      setProposeResult(data)
-      setDetectResult(null)
-      enqueueSnackbar(`${data.count} slot(s) proposed via ${data.method}`, { variant: 'success' })
-    },
-    onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
+  // A live camera is read again and again.
+  useEffect(() => {
+    if (source.kind !== 'live') return
+    const element = video.current
+    if (element) element.srcObject = source.stream
+    const timer = window.setInterval(read, WATCH_EVERY_MS)
+    return () => window.clearInterval(timer)
+  }, [source, read])
+  useEffect(() => () => (source.kind === 'live' ? source.stream.getTracks().forEach((track) => track.stop()) : undefined), [source])
+
+  const readings = useMemo(() => new Map((reading ?? []).map((bay): [string, BayReading] => [bay.id, bay])), [reading])
+  const changed = spaces.filter((space) => {
+    const seen = readings.get(space.code ?? '')
+    return seen && space.operationalState === 'IN_SERVICE' && seen.occupied !== (space.occupancyState === 'OCCUPIED')
   })
+  // The live lot, laid out in the same rows as the picture.
+  const lot = useMemo<HoloLotBay[]>(() => {
+    const plan = planOf(rows)
+    return bays.map((bay, i) => ({ id: spaces[i]?.id ?? -i, code: bay.code, status: spaces[i]?.status ?? 'AVAILABLE', proposed: bay.fresh || spaces[i]?.verificationStatus === 'PROPOSED', polygon: plan[i] }))
+  }, [rows, bays, spaces])
+  const fresh = bays.filter((bay) => bay.fresh)
+  const taken = reading?.filter((bay) => bay.occupied).length ?? 0
 
-  const detectMutation = useMutation({
-    mutationFn: () => {
-      const slots = slotsFromSpaces(spacesQuery.data ?? [])
-      if (slots.length === 0) {
-        throw new Error('This zone has no positioned spaces to analyse')
+  const push = useMutation({
+    mutationFn: async (list: ParkingSpace[]) => {
+      const stamp = Date.now()
+      let failed = 0
+      // One after the other, so the cars in the lot do not all move at once.
+      for (const space of list) {
+        const seen = readings.get(space.code ?? '')
+        if (!seen) continue
+        await occupancyApi
+          .record({ spaceId: space.id, state: seen.occupied ? 'OCCUPIED' : 'VACANT', source: 'CAMERA', confidence: seen.confidence, externalId: `web:${stamp}:${space.id}` })
+          .catch(() => (failed += 1))
       }
-      const parsedThreshold = threshold.trim() === '' ? null : Number(threshold)
-      return detectOccupancy(image as File, slots, reference, parsedThreshold)
+      return { done: list.length - failed, failed }
     },
-    onSuccess: (data) => {
-      setDetectResult(data)
-      setProposeResult(null)
-      enqueueSnackbar(`${data.occupied} occupied / ${data.vacant} vacant`, { variant: 'success' })
+    onSuccess: ({ done, failed }) => {
+      for (const key of [queryKeys.spaces.all, queryKeys.zones.all, queryKeys.places.all, queryKeys.sessions.all]) void queryClient.invalidateQueries({ queryKey: key })
+      if (failed > 0) enqueueSnackbar(`${done} bays updated, ${failed} could not be saved`, { variant: 'warning' })
+      else if (!auto) enqueueSnackbar(`${done} ${done === 1 ? 'bay' : 'bays'} updated`, { variant: 'success' })
     },
     onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
   })
+  const { mutate: pushNow, isPending: pushing } = push
+  useEffect(() => {
+    if (auto && source.kind === 'live' && changed.length > 0 && !pushing) pushNow(changed)
+    // Runs once per reading; `changed` follows from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading, auto])
 
-  const importMutation = useMutation({
+  const addBays = useMutation({
     mutationFn: async () => {
-      if (!proposeResult) return { created: 0, failed: 0 }
-      const results = await Promise.allSettled(
-        proposeResult.slots.map((slot) => {
-          const centroid = slot.polygon.reduce(
-            (accumulator, point) => ({ x: accumulator.x + point[0], y: accumulator.y + point[1] }),
-            { x: 0, y: 0 },
-          )
-          return spacesApi.create({
-            zoneId: Number(activeZoneId),
-            // Name proposed spaces after the detector's label so they are identifiable on the map.
-            code: slot.label ? `CAM-${slot.label}`.slice(0, 50) : null,
-            label: slot.label,
-            polygon: JSON.stringify(slot.polygon),
-            positionX: centroid.x / slot.polygon.length,
-            positionY: centroid.y / slot.polygon.length,
-            verificationStatus: 'PROPOSED',
-            operationalState: 'IN_SERVICE',
-          })
-        }),
-      )
-      const failed = results.filter((result) => result.status === 'rejected').length
-      return { created: results.length - failed, failed }
+      const last = spaces[spaces.length - 1]
+      for (const [i, bay] of fresh.entries()) {
+        await spacesApi.create({ zoneId, code: bay.code, positionX: (last?.positionX ?? 0) + 80 * (i + 1), positionY: last?.positionY ?? 0, verificationStatus: 'PROPOSED', operationalState: 'IN_SERVICE' })
+      }
     },
-    onSuccess: ({ created, failed }) => {
-      queryClient.invalidateQueries({ queryKey: ['zones'] })
-      queryClient.invalidateQueries({ queryKey: ['spaces'] })
-      enqueueSnackbar(
-        failed === 0
-          ? `${created} proposed space(s) created - verify them in the zone view`
-          : `${created} created, ${failed} failed (duplicate codes?) - verify them in the zone view`,
-        { variant: failed === 0 ? 'success' : 'warning' },
-      )
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.spaces.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.zones.all })
+      enqueueSnackbar('Added. Confirm them on the zone page to open them for booking.', { variant: 'success' })
     },
     onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
   })
 
-  const pushMutation = useMutation({
-    mutationFn: async () => {
-      if (!detectResult) return { pushed: 0, failed: 0 }
-      const frameId = `web-${Date.now()}`
-      const results = await Promise.allSettled(
-        detectResult.detections
-          .filter((detection) => detection.spaceId != null)
-          .map((detection) =>
-            occupancyApi.record({
-              spaceId: detection.spaceId as number,
-              state: detection.state,
-              source: 'CAMERA',
-              confidence: detection.confidence,
-              externalId: `${cameraCode}:${frameId}:${detection.spaceId}`,
-              note: `vision:${detection.method}`,
-            }),
-          ),
-      )
-      const failed = results.filter((result) => result.status === 'rejected').length
-      return { pushed: results.length - failed, failed }
-    },
-    onSuccess: ({ pushed, failed }) => {
-      queryClient.invalidateQueries({ queryKey: ['spaces'] })
-      queryClient.invalidateQueries({ queryKey: ['zones'] })
-      queryClient.invalidateQueries({ queryKey: ['sessions'] })
-      enqueueSnackbar(
-        failed === 0 ? `${pushed} occupancy event(s) pushed` : `${pushed} pushed, ${failed} failed`,
-        { variant: failed === 0 ? 'success' : 'warning' },
-      )
-    },
-    onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
-  })
+  const show = (next: Source) => {
+    setReading(null)
+    setAuto(false)
+    if (next.kind === 'sample') {
+      setRows(SAMPLE_ROWS)
+      setMarking(false)
+    } else if (source.kind === 'sample') {
+      const saved = zoneId ? savedRows(zoneId) : null
+      setRows(saved ?? [START_ROW])
+      setMarking(!saved)
+    }
+    setSource(next)
+  }
+  const mark = (next: BayRow[]) => {
+    setRows(next)
+    if (zoneId && source.kind !== 'sample') localStorage.setItem(viewKey(zoneId), JSON.stringify(next))
+  }
+  const startCamera = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 } }, audio: false })
+      show({ kind: 'live', stream })
+    } catch {
+      enqueueSnackbar('The camera could not be opened. Allow it in the browser and try again.', { variant: 'warning' })
+    }
+  }
 
-  const visionDown = healthQuery.isError
-  const overlay = proposeResult?.overlay ?? detectResult?.overlay ?? null
+  if (zonesQuery.isLoading) return <LoadingState minHeight={420} />
+  if (zonesQuery.isError) return <ErrorState subtitle={apiErrorMessage(zonesQuery.error)} onRetry={() => zonesQuery.refetch()} />
+  if (!zone) return <EmptyState title="No areas yet" subtitle="Add a site and an area first, then teach a camera where its bays are." />
 
   return (
     <div>
       <PageHeader
-        overline="Vision"
-        title="Camera capture"
-        subtitle="Upload a lot photo to propose parking slots, or detect live occupancy on an existing zone."
+        title="Camera check"
         action={
-          <Chip
-            icon={<PhotoCameraRoundedIcon />}
-            label={visionDown ? 'Vision service offline' : 'Vision service online'}
-            color={visionDown ? 'default' : 'success'}
-            variant="outlined"
-          />
+          <TextField
+            select
+            label="Area"
+            value={zone.id}
+            onChange={(event) => {
+              setParams({ area: event.target.value }, { replace: true })
+              if (source.kind !== 'sample') setRows(savedRows(Number(event.target.value)) ?? [START_ROW])
+            }}
+            sx={{ minWidth: 260 }}
+          >
+            {zones.map((item) => (
+              <MenuItem key={item.id} value={item.id}>
+                {item.siteName}, {item.name}
+              </MenuItem>
+            ))}
+          </TextField>
         }
       />
 
-      {visionDown && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          The vision service is not reachable. Start it with:{' '}
-          <code>cd vision-service &amp;&amp; .venv/bin/uvicorn app.main:app --port 8001</code>
-        </Alert>
-      )}
-
-      <Grid container spacing={2.5}>
-        <Grid item xs={12} lg={4}>
-          <Card>
-            <CardContent>
-              <Stack spacing={2}>
-                <TextField
-                  select
-                  label="Zone"
-                  value={activeZoneId}
-                  onChange={(event) => setZoneId(Number(event.target.value))}
-                  fullWidth
-                >
-                  {(zonesQuery.data ?? []).map((zone) => (
-                    <MenuItem key={zone.id} value={zone.id}>
-                      {zone.name} ({zone.code})
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <Button component="label" variant="outlined" startIcon={<AddPhotoAlternateRoundedIcon />}>
-                  {image ? image.name : 'Choose lot image'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    hidden
-                    onChange={(event) => {
-                      setImage(event.target.files?.[0] ?? null)
-                      setProposeResult(null)
-                      setDetectResult(null)
-                    }}
-                  />
-                </Button>
-
-                <Button component="label" variant="text" size="small" startIcon={<UploadFileRoundedIcon />}>
-                  {reference ? `Reference: ${reference.name}` : 'Add empty-lot reference (optional)'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    hidden
-                    onChange={(event) => setReference(event.target.files?.[0] ?? null)}
-                  />
-                </Button>
-
-                <TextField
-                  label="Camera code"
-                  value={cameraCode}
-                  onChange={(event) => setCameraCode(event.target.value)}
-                  fullWidth
+      <div className="camera">
+        <section aria-label="What the camera sees">
+          <BayPhoto ratio={ratio} bays={bays} readings={marking ? new Map() : readings} rows={marking ? rows : undefined} onRows={mark} sweep={marking || source.kind === 'live' ? undefined : turn}>
+            {source.kind === 'live' ? (
+              <video ref={video} autoPlay playsInline muted onLoadedMetadata={(event) => setRatio(event.currentTarget.videoWidth / event.currentTarget.videoHeight)} />
+            ) : (
+              <img src={source.src} alt="" draggable={false} />
+            )}
+          </BayPhoto>
+          <div className="camera-pick">
+            {SAMPLE_FRAMES.map((frame) => (
+              <button key={frame.key} type="button" aria-pressed={source.kind === 'sample' && source.key === frame.key} onClick={() => show({ kind: 'sample', key: frame.key, src: frame.src })}>
+                <img src={frame.src} alt="" loading="lazy" />
+                {frame.name}
+              </button>
+            ))}
+            <span className="camera-own">
+              <Button component="label" startIcon={<AddPhotoAlternateRoundedIcon />}>
+                Your photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    if (file) show({ kind: 'file', src: URL.createObjectURL(file), name: file.name })
+                  }}
                 />
-
-                <Divider />
-
-                <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth">
-                  <Tab value="propose" label="Propose slots" />
-                  <Tab value="detect" label="Detect occupancy" />
-                </Tabs>
-
-                {tab === 'propose' ? (
-                  <Stack spacing={2}>
-                    <TextField
-                      select
-                      label="Detection mode"
-                      value={mode}
-                      onChange={(event) => setMode(event.target.value)}
-                      fullWidth
-                    >
-                      <MenuItem value="auto">Auto (lines, then grid)</MenuItem>
-                      <MenuItem value="lines">Painted lines only</MenuItem>
-                      <MenuItem value="grid">Grid</MenuItem>
-                    </TextField>
-                    <Stack direction="row" spacing={2}>
-                      <TextField
-                        label="Rows"
-                        type="number"
-                        value={rows}
-                        onChange={(event) => setRows(Number(event.target.value))}
-                        fullWidth
-                      />
-                      <TextField
-                        label="Columns"
-                        type="number"
-                        value={cols}
-                        onChange={(event) => setCols(Number(event.target.value))}
-                        fullWidth
-                      />
-                    </Stack>
-                    <Button
-                      variant="contained"
-                      startIcon={<AutoFixHighRoundedIcon />}
-                      disabled={!image || proposeMutation.isPending || visionDown}
-                      onClick={() => proposeMutation.mutate()}
-                    >
-                      {proposeMutation.isPending ? 'Analysing…' : 'Propose slots'}
-                    </Button>
-                    {proposeResult && (
-                      <Button
-                        variant="outlined"
-                        startIcon={<CloudUploadRoundedIcon />}
-                        disabled={importMutation.isPending || activeZoneId === ''}
-                        onClick={() => importMutation.mutate()}
-                      >
-                        Import {proposeResult.count} as proposed spaces
-                      </Button>
-                    )}
-                  </Stack>
-                ) : (
-                  <Stack spacing={2}>
-                    <TextField
-                      label="Threshold (optional)"
-                      value={threshold}
-                      onChange={(event) => setThreshold(event.target.value)}
-                      helperText="Leave blank to auto-split at the widest score gap"
-                      fullWidth
-                    />
-                    <Typography variant="caption" color="text.secondary">
-                      {(spacesQuery.data ?? []).length} space(s) in this zone
-                    </Typography>
-                    <Button
-                      variant="contained"
-                      startIcon={<PhotoCameraRoundedIcon />}
-                      disabled={!image || detectMutation.isPending || visionDown}
-                      onClick={() => detectMutation.mutate()}
-                    >
-                      {detectMutation.isPending ? 'Detecting…' : 'Detect occupancy'}
-                    </Button>
-                    {detectResult && (
-                      <Button
-                        variant="outlined"
-                        startIcon={<CloudUploadRoundedIcon />}
-                        disabled={pushMutation.isPending}
-                        onClick={() => pushMutation.mutate()}
-                      >
-                        Push {detectResult.detections.length} occupancy event(s)
-                      </Button>
-                    )}
-                  </Stack>
-                )}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} lg={8}>
-          <Card sx={{ height: '100%' }}>
-            <CardContent>
-              {!image ? <CameraIdle /> : null}
-
-              {image ? (
-                <img
-                  src={overlay ? `data:image/png;base64,${overlay}` : previewUrl ?? ''}
-                  alt="parking analysis"
-                  style={{ width: '100%', borderRadius: 10, border: '1px solid var(--color-hairline)' }}
-                />
+              </Button>
+              {'mediaDevices' in navigator ? (
+                <Button startIcon={<VideocamRoundedIcon />} onClick={() => void startCamera()}>
+                  This device’s camera
+                </Button>
               ) : null}
+            </span>
+          </div>
+        </section>
 
-              {proposeResult && (
-                <Stack spacing={1.5} sx={{ mt: 2 }}>
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    <Chip size="small" color="primary" label={`${proposeResult.count} slots`} />
-                    <Chip size="small" variant="outlined" label={`method: ${proposeResult.method}`} />
-                    <Chip size="small" variant="outlined" label={proposeResult.note} />
-                  </Stack>
-                  <Typography variant="body2" color="text.secondary">
-                    Importing creates PROPOSED spaces; verify or reject them from the zone view to
-                    make them real.
-                  </Typography>
-                </Stack>
-              )}
+        <section aria-label="What drivers see">
+          <HoloLot zoneId={zone.id} zoneName={`${zone.siteName}, ${zone.name}`} bays={lot} selectableStatuses={[]} readout={null} loading={spacesQuery.isLoading} height={{ xs: 340, md: '100%' }} />
+        </section>
 
-              {detectResult && (
-                <Stack spacing={1.5} sx={{ mt: 2 }}>
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    <Chip size="small" color="error" label={`${detectResult.occupied} occupied`} />
-                    <Chip size="small" color="success" label={`${detectResult.vacant} vacant`} />
-                    <Chip size="small" variant="outlined" label={`threshold ${detectResult.threshold}`} />
-                  </Stack>
-                  <div style={detectScroll}>
-                    {detectResult.detections.map((detection) => (
-                      <Stack
-                        key={detection.slotId}
-                        direction="row"
-                        justifyContent="space-between"
-                        alignItems="center"
-                        sx={{ py: 0.6, borderBottom: '1px solid', borderBottomColor: 'divider' }}
-                      >
-                        <Typography variant="body2" fontWeight={600}>
-                          {detection.slotId}
-                        </Typography>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Typography variant="caption" color="text.secondary">
-                            score {detection.score.toFixed(3)} · conf {detection.confidence.toFixed(2)} ·{' '}
-                            {detection.method}
-                          </Typography>
-                          <Chip
-                            size="small"
-                            color={detection.state === 'OCCUPIED' ? 'error' : 'success'}
-                            label={detection.state}
-                          />
-                        </Stack>
-                      </Stack>
-                    ))}
-                  </div>
-                </Stack>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
+        <div className="camera-bar">
+          {marking ? (
+            <>
+              <p>
+                <b>Mark each row of bays.</b> Drag the corners to the ends of the row, then set how many bays it has.
+              </p>
+              <div className="camera-rows">
+                {rows.map((row, i) => (
+                  <span key={i}>
+                    Row {i + 1}
+                    <IconButton size="small" aria-label={`Fewer bays in row ${i + 1}`} disabled={row.count <= 1} onClick={() => mark(rows.map((item, k) => (k === i ? { ...item, count: item.count - 1 } : item)))}>
+                      <RemoveRoundedIcon fontSize="small" />
+                    </IconButton>
+                    <b>{row.count}</b>
+                    <IconButton size="small" aria-label={`More bays in row ${i + 1}`} disabled={row.count >= 40} onClick={() => mark(rows.map((item, k) => (k === i ? { ...item, count: item.count + 1 } : item)))}>
+                      <AddRoundedIcon fontSize="small" />
+                    </IconButton>
+                    {rows.length > 1 ? (
+                      <IconButton size="small" aria-label={`Remove row ${i + 1}`} onClick={() => mark(rows.filter((_, k) => k !== i))}>
+                        <DeleteOutlineRoundedIcon fontSize="small" />
+                      </IconButton>
+                    ) : null}
+                  </span>
+                ))}
+                <Button size="small" startIcon={<AddRoundedIcon />} onClick={() => mark([...rows, { count: rows[rows.length - 1].count, corners: [[0.2, 0.08], [0.8, 0.08], [0.85, 0.26], [0.15, 0.26]] }])}>
+                  Add a row
+                </Button>
+              </div>
+              <Button variant="contained" size="large" onClick={() => setMarking(false)}>
+                Read the bays
+              </Button>
+            </>
+          ) : (
+            <>
+              <p aria-live="polite">
+                <b>{reading ? `${taken} taken, ${bays.length - taken} free.` : 'Reading the picture.'}</b>{' '}
+                {!reading ? '' : changed.length === 0 ? 'The live map already shows this.' : `${changed.length} ${changed.length === 1 ? 'bay is' : 'bays are'} different on the live map.`}
+              </p>
+              <span className="camera-actions">
+                <Button onClick={() => setMarking(true)}>Mark the bays</Button>
+                {fresh.length > 0 ? (
+                  <Button disabled={addBays.isPending} onClick={() => addBays.mutate()}>
+                    Add {fresh.length} new {fresh.length === 1 ? 'bay' : 'bays'} to this area
+                  </Button>
+                ) : null}
+                {source.kind === 'live' ? (
+                  <Button variant="contained" size="large" onClick={() => setAuto(!auto)}>
+                    {auto ? 'Stop updating' : 'Keep the map up to date'}
+                  </Button>
+                ) : (
+                  <Button variant="contained" size="large" disabled={changed.length === 0 || pushing} onClick={() => push.mutate(changed)}>
+                    Update the live map
+                  </Button>
+                )}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+      <p className="quiet camera-note">
+        Pictures are read on this device and never uploaded.{source.kind === 'sample' ? ' The three samples are computer-made.' : ''}
+      </p>
     </div>
   )
-}
-
-const detectScroll: import('react').CSSProperties = {
-  maxHeight: 240,
-  overflowY: 'auto',
 }

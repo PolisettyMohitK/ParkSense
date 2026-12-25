@@ -1,29 +1,20 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Card,
-  CardActionArea,
-  CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Grid,
-  LinearProgress,
   MenuItem,
   Stack,
   TextField,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
 import { useSnackbar } from 'notistack'
-import { motion } from 'framer-motion'
 import PageHeader from '../components/PageHeader'
-import { NumericReadout } from '../components/Stark'
+import RowActions from '../components/RowActions'
 import EmptyState from '../components/EmptyState'
 import ErrorState from '../components/ErrorState'
 import LoadingState from '../components/LoadingState'
@@ -59,7 +50,6 @@ const EMPTY_FORM: ZoneFormState = {
 }
 
 export default function ZonesPage() {
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
   const user = useAppSelector((state) => state.auth.user)
@@ -127,13 +117,12 @@ export default function ZonesPage() {
   }
 
   const zones = zonesQuery.data ?? []
+  const venues = [...new Map(zones.map((zone) => [zone.siteName, zones.filter((item) => item.siteName === zone.siteName)]))]
 
   return (
     <div>
       <PageHeader
-        overline="Operations"
-        title="Parking zones"
-        subtitle="Structured bays and image-mapped areas across your sites."
+        title="Zones"
         action={
           canManage ? (
             <Button
@@ -161,73 +150,44 @@ export default function ZonesPage() {
           }
         />
       ) : (
-        <Grid container spacing={2.5}>
-          {zones.map((zone, index) => {
-            const rate = zone.totalSpaces === 0 ? 0 : (zone.occupiedSpaces / zone.totalSpaces) * 100
-            return (
-              <Grid item xs={12} sm={6} lg={4} key={zone.id}>
-                <motion.div
-                  initial={{ opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.25, delay: index * 0.04 }}
-                >
-                  <Card sx={{ height: '100%' }}>
-                    <CardActionArea onClick={() => navigate(`/zones/${zone.id}`)}>
-                      <CardContent>
-                        <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                          <ZoneIdentity zone={zone} />
-                          <Chip
-                            size="small"
-                            label={zone.type === 'STRUCTURED' ? 'Structured' : 'Unstructured'}
-                            color={zone.type === 'STRUCTURED' ? 'primary' : 'secondary'}
-                            variant="outlined"
-                          />
-                        </Stack>
-
-                        <ZoneCounts zone={zone} />
-
-                        <LinearProgress
-                          variant="determinate"
-                          value={rate}
-                          sx={{ mt: 2, height: 8, borderRadius: 4 }}
-                          color={rate > 80 ? 'error' : rate > 55 ? 'warning' : 'success'}
-                        />
-                      </CardContent>
-                    </CardActionArea>
-                    {canManage && (
-                      <Stack direction="row" justifyContent="flex-end" sx={{ px: 1, pb: 1 }}>
-                        <Button
-                          size="small"
-                          startIcon={<EditRoundedIcon />}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            openEdit(zone)
-                          }}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          size="small"
-                          color="error"
-                          startIcon={<DeleteOutlineRoundedIcon />}
-                          onClick={() => setDeleteTarget(zone)}
-                        >
-                          Delete
-                        </Button>
-                      </Stack>
-                    )}
-                  </Card>
-                </motion.div>
-              </Grid>
-            )
-          })}
-        </Grid>
+        <div className="zones">
+          {venues.map(([venue, items]) => (
+            <section key={venue} className="panel">
+              <header className="panel-head">
+                <h2>{venue}</h2>
+                <p>{items.reduce((sum, zone) => sum + zone.availableSpaces, 0)} free</p>
+              </header>
+              <ul className="rows">
+                {items.map((zone) => {
+                  const share = zone.totalSpaces === 0 ? 0 : zone.occupiedSpaces / zone.totalSpaces
+                  const tone = share >= 0.95 ? 'occupied' : share >= 0.8 ? 'reserved' : 'free'
+                  return (
+                    <li key={zone.id}>
+                      <Link to={`/zones/${zone.id}`} className="zone-link">
+                        <span>
+                          {zone.name}
+                          <small>
+                            {zone.availableSpaces} of {zone.totalSpaces} free{zone.type === 'UNSTRUCTURED' ? ', mapped from a photo' : ''}
+                          </small>
+                        </span>
+                        <span className="capacity-track" style={{ background: `var(--color-status-${tone}-dim)` }} aria-hidden>
+                          <span style={{ width: `${share * 100}%`, background: `var(--color-status-${tone})` }} />
+                        </span>
+                      </Link>
+                      {canManage ? <RowActions name={`${venue}, ${zone.name}`} onEdit={() => openEdit(zone)} onDelete={() => setDeleteTarget(zone)} /> : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{form.id ? 'Edit zone' : 'New parking zone'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+          <Stack spacing={5} sx={{ mt: 2 }}>
             <TextField
               select
               label="Site"
@@ -242,7 +202,7 @@ export default function ZonesPage() {
                 </MenuItem>
               ))}
             </TextField>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 label="Name"
                 value={form.name}
@@ -258,7 +218,7 @@ export default function ZonesPage() {
                 required
               />
             </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 select
                 label="Type"
@@ -323,36 +283,6 @@ export default function ZonesPage() {
         onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
         onClose={() => setDeleteTarget(null)}
       />
-    </div>
-  )
-}
-
-function ZoneIdentity({ zone }: { zone: ParkingZone }) {
-  return (
-    <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em' }}>{zone.name}</div>
-      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-        {zone.siteName} · {zone.code}
-      </div>
-    </div>
-  )
-}
-
-function ZoneCounts({ zone }: { zone: ParkingZone }) {
-  return (
-    <Stack direction="row" spacing={3} sx={{ mt: 2 }}>
-      <ZoneCount label="spaces" value={zone.totalSpaces} />
-      <ZoneCount label="occupied" value={zone.occupiedSpaces} tint="var(--color-status-occupied)" />
-      <ZoneCount label="available" value={zone.availableSpaces} tint="var(--color-status-free)" />
-    </Stack>
-  )
-}
-
-function ZoneCount({ label, value, tint }: { label: string; value: number; tint?: string }) {
-  return (
-    <div>
-      <NumericReadout value={value} size={22} color={tint} />
-      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{label}</div>
     </div>
   )
 }

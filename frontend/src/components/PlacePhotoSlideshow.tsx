@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { assetUrl } from '../api/client'
 
@@ -29,8 +29,9 @@ export default function PlacePhotoSlideshow({
   alt = '',
   fadeToCanvas = false,
 }: PlacePhotoSlideshowProps) {
-  const gallery = (photos && photos.length > 0 ? photos : [coverImageUrl ?? FALLBACK]).map(
-    (photo) => assetUrl(photo) ?? FALLBACK,
+  const gallery = useMemo(
+    () => [...new Set((photos && photos.length > 0 ? photos : [coverImageUrl ?? FALLBACK]).map((photo) => assetUrl(photo) ?? FALLBACK))],
+    [photos, coverImageUrl],
   )
   const [index, setIndex] = useState(0)
   const [visible, setVisible] = useState(false)
@@ -104,7 +105,7 @@ const scrim: CSSProperties = {
   right: 0,
   bottom: 0,
   left: 0,
-  background: 'linear-gradient(180deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0) 45%, var(--color-canvas) 100%)',
+  background: 'linear-gradient(180deg, rgba(0,0,0,0) 62%, rgba(0,0,0,0.3) 100%)',
   pointerEvents: 'none',
 }
 

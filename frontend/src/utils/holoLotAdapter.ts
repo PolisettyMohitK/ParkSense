@@ -1,13 +1,6 @@
 import type { ParkingSpace, PublicSpace } from '../types'
 import type { HoloLotBay } from '../three/HoloLotTypes'
 
-export interface ChangedBay {
-  /** Bumped once per live event; drives the single scanline sweep. */
-  trigger: number
-  /** The bay that changed, so the scene can animate just that one. */
-  bayId: number | null
-}
-
 /**
  * `PublicSpace` (driver payload) and `ParkingSpace` (staff payload) both carry
  * the fields the scene needs, so they collapse to `HoloLotBay` here rather than

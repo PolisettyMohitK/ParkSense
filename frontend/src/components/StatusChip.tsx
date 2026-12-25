@@ -38,11 +38,11 @@ const RESERVATION: Record<string, Config> = {
 const DEVICE: Record<string, Config> = {
   ONLINE: { label: 'Online', color: 'success', key: 'free' },
   OFFLINE: { label: 'Offline', color: 'default', key: 'offline' },
-  MAINTENANCE: { label: 'Maintenance', color: 'warning', key: 'reserved' },
+  MAINTENANCE: { label: 'Under repair', color: 'warning', key: 'reserved' },
 }
 
 const PAYMENT: Record<string, Config> = {
-  NOT_REQUIRED: { label: 'Complimentary', color: 'default', key: 'offline' },
+  NOT_REQUIRED: { label: 'Free', color: 'default', key: 'offline' },
   PENDING: { label: 'Payment due', color: 'warning', key: 'reserved' },
   PAID: { label: 'Paid', color: 'success', key: 'free' },
 }
@@ -106,7 +106,7 @@ export default function StatusChip({ kind, value, size = 'small', variant = 'out
       }
       aria-label={statusKey ? `${config.label} (${STATUS_LABEL[statusKey]})` : config.label}
       sx={{
-        borderRadius: radius.chip,
+        borderRadius: `${radius.chip}px`,
         borderColor: tint ?? theme.stark.hairlineStrong,
         ...(fill && tint ? { backgroundColor: fill, color: tint } : null),
         ...(tint ? { '& .MuiChip-label': { color: tint } } : null),

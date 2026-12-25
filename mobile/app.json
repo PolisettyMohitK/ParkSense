@@ -19,7 +19,7 @@
     "android": {
       "package": "dev.parksense.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#080c19",
+        "backgroundColor": "#07090C",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -53,7 +53,7 @@
       [
         "expo-notifications",
         {
-          "color": "#6366f1"
+          "color": "#0077B6"
         }
       ],
       "expo-image"

@@ -49,12 +49,11 @@ export default function RegisterPage() {
 
   return (
     <AuthLayout
-      overline="Driver account"
-      headline="Start in seconds."
+      headline="Create your account"
       blurb="Find a bay, book it, check in on arrival and pay on the way out."
       form={
         <form onSubmit={handleSubmit} noValidate>
-          <Stack spacing={2}>
+          <Stack spacing={5}>
             <TextField
               label="Full name"
               value={form.fullName}

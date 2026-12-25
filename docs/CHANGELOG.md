@@ -826,3 +826,39 @@ mobile/vision/infra) turned into one branch: `feat/production-readiness`.
   clean. Mobile: `tsc --noEmit` clean (not yet run on a device).
 - Not verified: hosted Render/Pages/Aiven deploys (needs the accounts) and a
   physical-device mobile build.
+
+## 2026-12-24 — Phase 27: The finished web app
+
+### Added
+- **Public home page** (`/`): a living 3D car park that takes a visitor through one visit, the
+  city map, and a photo being read in the browser.
+- **Demo without a server** (`src/demo/`): bookings, holds, check-in, pricing, payments and live
+  occupancy follow the backend's rules in the browser. Driver and operator, one press each.
+- **New 3D plan** (`src/three/lotLayout.ts`, `LotStage.ts`, `carModel.ts`): painted bays, real
+  cars that drive in and out, and rows that follow the shape of the screen.
+- **Bay reading in the browser** (`src/vision/`): see `docs/architecture/camera-algorithm.md`.
+- **Gate** (`/gate`): scan or type a code, one verdict, walk-ins, payment.
+- **Booking pass** with a QR code, printable **receipts**, notices, and search (Ctrl K).
+- **Booking window tells you what is in the way**: a bay taken while the window is open is named, with
+  the nearest free one a press away; a car that already has a booking then is skipped or explained.
+- **City map** drawn from OpenStreetMap data (`tools/build-city-map.mjs`), no map service.
+- **Site survey** page rebuilt around the 3D plan, with a sample survey, and **Confirm all** for
+  new bays on the zone page.
+- New logo, app icons, installable app that opens without a connection, fonts served locally.
+
+### Fixed — vision service
+- Occupancy: each bay is measured against the bare ground of the same picture. On 336 bays in
+  rendered pictures it had never seen: 334 right, up from 261 with the edge and texture method.
+- Survey: a tree across the driving aisle crashed the layout (`MultiPolygon has no exterior`).
+- Survey: bays with up to 40% of their ground missing counted as whole. Now at least 95%.
+- Survey: laying a plot out for another vehicle forgot its trees and put bays on top of them.
+- Survey: more than 26 rows ran past the letter Z.
+- The test for a plot with a hole never had a hole in it; it does now.
+
+### Removed
+- Google Fonts, unused components, and the old photo of a concert crowd on a mall.
+
+### Not covered
+- The backend was not changed, and was not run for this phase.
+- The mobile app only got the new icons and colours, and has not been run on a device.
+- The bay reader has not been tried on real photos yet.

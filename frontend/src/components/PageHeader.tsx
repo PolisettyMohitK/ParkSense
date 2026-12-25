@@ -1,26 +1,17 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useTheme } from '@mui/material'
 
 interface PageHeaderProps {
-  /** Overline section label, e.g. "Operations". */
-  overline?: string
   title: string
   /** Only add a subtitle when it carries information the title does not. */
   subtitle?: string
   action?: ReactNode
 }
 
-/**
- * Overline + title. Nothing else. Subtitles are opt-in, and at most one primary
- * action is ever passed in.
- */
-export default function PageHeader({ overline, title, subtitle, action }: PageHeaderProps) {
-  const theme = useTheme()
-  void theme
+/** The page's name, and at most one main action. */
+export default function PageHeader({ title, subtitle, action }: PageHeaderProps) {
   return (
     <header style={wrap}>
       <div style={titles}>
-        {overline ? <div style={overlineStyle}>{overline}</div> : null}
         <h1 style={titleStyle}>{title}</h1>
         {subtitle ? <div style={subtitleText}>{subtitle}</div> : null}
       </div>
@@ -39,16 +30,6 @@ const wrap: CSSProperties = {
 }
 
 const titles: CSSProperties = { minWidth: 0 }
-
-const overlineStyle: CSSProperties = {
-  fontSize: 11,
-  lineHeight: 1.27,
-  fontWeight: 600,
-  letterSpacing: '0.12em',
-  textTransform: 'uppercase',
-  color: 'var(--color-holo)',
-  marginBottom: 6,
-}
 
 const titleStyle: CSSProperties = {
   fontSize: 'clamp(22px, 2.6vw, 28px)',

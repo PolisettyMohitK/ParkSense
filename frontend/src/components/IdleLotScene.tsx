@@ -1,82 +1,44 @@
-import { useMemo } from 'react'
-import { useTheme } from '@mui/material'
-import HoloLot from './HoloLot'
-import type { HoloLotBay, HoloLotPalette } from '../three/HoloLotTypes'
+import { useEffect, useMemo, useState } from 'react'
+import HoloLot, { type HoloLotProps } from './HoloLot'
+import type { HoloLotBay } from '../three/HoloLotTypes'
 
-/**
- * A generic lot used as ambient scenery — the sign-in hero, the empty states and
- * anything that wants the product's signature without real data behind it.
- *
- * Deterministic: the same seed always yields the same slab, bays and cars, so
- * the hero never flickers between renders.
- */
-const STATUS_CYCLE: HoloLotBay['status'][] = [
-  'AVAILABLE',
-  'OCCUPIED',
-  'AVAILABLE',
-  'OCCUPIED',
-  'RESERVED',
-  'OCCUPIED',
-  'AVAILABLE',
-  'OCCUPIED',
-]
+const COUNT = 28
 
-function idleLot(columns = 8, rows = 5): HoloLotBay[] {
-  const bays: HoloLotBay[] = []
-  for (let i = 0; i < columns * rows; i += 1) {
-    const row = Math.floor(i / columns)
-    const col = i % columns
-    // Centre the two rows of bays around a central aisle.
-    const y = row === 0 ? 0 : 300
-    bays.push({
-      id: i + 1,
-      code: `${String.fromCharCode(65 + row)}${String(col + 1).padStart(2, '0')}`,
-      status: STATUS_CYCLE[(i * 5 + row * 3) % STATUS_CYCLE.length],
-      positionX: col * 122,
-      positionY: y + 56,
-    })
-  }
-  return bays
+function firstLot(): HoloLotBay[] {
+  return Array.from({ length: COUNT }, (_, i) => ({
+    id: i + 1,
+    code: `A${String(i + 1).padStart(2, '0')}`,
+    status: (i * 7 + 3) % 11 < 6 ? 'OCCUPIED' : i === 9 ? 'RESERVED' : 'AVAILABLE',
+  }))
 }
 
-export default function IdleLotScene({
-  height,
-  seed = 'parksense-idle',
-  bays,
-}: {
-  height?: number | string
-  seed?: string
-  bays?: HoloLotBay[]
-}) {
-  const theme = useTheme()
-  const palette: HoloLotPalette = useMemo(
-    () => ({
-      holo: theme.stark.holo,
-      holoSoft: theme.stark.holoSoft,
-      arc: theme.stark.arc,
-      hairline: theme.stark.hairline,
-      hairlineStrong: theme.stark.hairlineStrong,
-      canvas: theme.palette.background.default,
-      surface: theme.palette.background.paper,
-      surfaceRaised: theme.stark.surfaceRaised,
-      textPrimary: theme.palette.text.primary,
-      textSecondary: theme.palette.text.secondary,
-      status: theme.stark.status,
-      light: theme.palette.mode === 'light',
-    }),
-    [theme],
-  )
+/** The bay the home page tells its story with. It is left out of the random traffic. */
+export const STORY_BAY = 26
 
-  return (
-    <HoloLot
-      siteId={0}
-      zoneId={0}
-      seed={seed}
-      bays={bays ?? idleLot()}
-      height={height}
-      idle
-      hud={false}
-      paletteOverride={palette}
-    />
-  )
+/**
+ * The lot as scenery, for the sign-in and home pages: nobody's data, but it keeps living. Every few
+ * seconds one car arrives or leaves.
+ */
+export default function IdleLotScene({ height, view, shift, every = 3600, story }: Pick<HoloLotProps, 'height' | 'view' | 'shift'> & { every?: number; story?: HoloLotBay['status'] }) {
+  const [traffic, setBays] = useState(firstLot)
+  const bays = useMemo(() => (story ? traffic.map((bay) => (bay.id === STORY_BAY ? { ...bay, status: story } : bay)) : traffic), [traffic, story])
+
+  useEffect(() => {
+    let step = 0
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      step += 1
+      setBays((current) => {
+        const taken = current.filter((bay) => bay.status === 'OCCUPIED' && bay.id !== STORY_BAY)
+        const free = current.filter((bay) => bay.status === 'AVAILABLE' && bay.id !== STORY_BAY)
+        const arriving = free.length > 9 || (free.length > 5 && step % 2 === 0)
+        const pool = arriving ? free : taken
+        const pick = pool[(step * 13 + 5) % pool.length]
+        return current.map((bay) => (bay === pick ? { ...bay, status: arriving ? 'OCCUPIED' : 'AVAILABLE' } : bay))
+      })
+    }, every)
+    return () => window.clearInterval(timer)
+  }, [every])
+
+  return <HoloLot zoneId={0} bays={bays} height={height} idle hud={false} frame={false} view={view} shift={shift} activeBayId={story && story !== 'AVAILABLE' ? STORY_BAY : null} />
 }

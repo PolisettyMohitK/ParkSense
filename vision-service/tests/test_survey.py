@@ -16,7 +16,7 @@ from shapely.geometry import Point, Polygon, box
 
 from app.survey.boundary import usable_polygon
 from app.survey.bundle import load_bundle
-from app.survey.layout import generate_layout, layout_to_local_layout
+from app.survey.layout import bay_labels, generate_layout, layout_to_local_layout
 from app.survey.pipeline import relayout, run_survey
 from app.survey.profiles import get_profile
 from app.survey.reconstruct import reconstruct
@@ -78,6 +78,13 @@ def test_terrain_without_obstacle_is_clear():
 
 # ----------------------------------------------------------------- layout ----
 
+def _plot(length, breadth, *holes):
+    """A rectangle with holes. Polygon(box, holes) would silently drop the holes."""
+    plot = Polygon(box(0, 0, length, breadth).exterior.coords, [hole.exterior.coords for hole in holes])
+    assert len(plot.interiors) == len(holes)
+    return plot
+
+
 def test_layout_rectangle_car_profile():
     usable = Polygon(box(0, 0, PLOT_LENGTH, PLOT_BREADTH))
     layout = generate_layout(usable, get_profile("CAR"))
@@ -97,12 +104,37 @@ def test_invalid_layouts_for_l_shape_and_hole():
     for bay in layout.bays:
         assert l_shape.buffer(0.05).contains(bay.centroid)
 
-    holed = Polygon(box(0, 0, 20, 12), [[box(8, 4, 12, 8)]])
+    holed = _plot(20, 12, box(8, 4, 12, 8))
     assert holed.is_valid
     holed_layout = generate_layout(holed, get_profile("CAR"))
     assert len(holed_layout.bays) >= 4
     for bay in holed_layout.bays:
         assert not box(8, 4, 12, 8).contains(bay.centroid)
+
+
+def test_obstacle_that_splits_the_aisle():
+    # The trunk reaches from one side of the 6 m aisle to the other.
+    plot = _plot(30, 18, box(12, 4.5, 13, 11.5))
+    layout = generate_layout(plot, get_profile("CAR"))
+    payload = layout_to_local_layout(layout)
+    assert len(payload["bays"]) >= 12
+    assert all(len(aisle) >= 4 for aisle in payload["aisles"])
+    assert len(payload["aisles"]) >= 2
+
+
+def test_every_bay_is_whole_and_clear_of_obstacles():
+    tree = box(8, 1, 9.5, 3)
+    plot = _plot(30, 18, tree)
+    profile = get_profile("CAR")
+    for bay in generate_layout(plot, profile).bays:
+        assert bay.area == pytest.approx(profile.bay_width_m * profile.bay_length_m, rel=1e-6)
+        assert bay.intersection(tree).area <= 0.05 * bay.area + 1e-9
+
+
+def test_rows_past_z_keep_readable_names():
+    rows = [box(0, y * 3, 1, y * 3 + 2) for y in range(28)]
+    labels = bay_labels(rows)
+    assert labels[25:] == ["Z01", "AA01", "AB01"]
 
 
 def test_bike_profile_fits_more_bays_than_bus():
@@ -164,6 +196,8 @@ def test_relayout_switches_profile(walked_bundle, tmp_path):
     bike = relayout(car, "BIKE", walked_bundle)
     assert bike["profile"] == "BIKE"
     assert len(bike["layout"]["bays"]) > len(car["layout"]["bays"])
+    again = relayout(car, "CAR", walked_bundle)
+    assert len(again["layout"]["bays"]) == len(car["layout"]["bays"])  # obstacles are remembered
 
 
 def test_usable_polygon_respects_slope_limit():

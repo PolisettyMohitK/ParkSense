@@ -1,23 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link as RouterLink } from 'react-router-dom'
+import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Alert,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  MenuItem,
-  Paper,
-  Stack,
-  TextField,
-  Typography,
-  useMediaQuery,
-  useTheme,
-} from '@mui/material'
+import { Alert, Button, Dialog, IconButton, MenuItem, TextField, useMediaQuery, useTheme } from '@mui/material'
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import { useSnackbar } from 'notistack'
+import { format } from 'date-fns'
 import { NumericReadout } from './Stark'
 import { placesApi } from '../api/places'
 import { reservationsApi } from '../api/reservations'
@@ -26,6 +13,8 @@ import { apiErrorMessage } from '../api/client'
 import { queryKeys } from '../api/queryKeys'
 import { useAppSelector } from '../store/hooks'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { nearestFree } from '../utils/bayNames'
+import { windowLabel } from '../utils/pass'
 import { bookingWindowProblem } from '../utils/validation'
 import { defaultBookingWindow, formatMoney, toLocalInputValue } from '../utils/format'
 import type { Reservation } from '../types'
@@ -36,419 +25,324 @@ export interface BookingTarget {
   spaceId?: number | null
 }
 
-interface BookingDialogProps {
-  open: boolean
-  onClose: () => void
-  initial?: BookingTarget
-  onBooked?: (reservation: Reservation) => void
-}
-
+const HOUR = 3_600_000
 const HOLD_WINDOW_MS = 15 * 60_000
+const LENGTHS = [1, 2, 3, 4, 8]
 
-/** Place → area → (optional) bay → vehicle → time, with a live price quote from the server. */
-export default function BookingDialog({ open, onClose, initial, onBooked }: BookingDialogProps) {
+/** One screen: which bay, which car, when, and the price as it changes. The server sets the price. */
+export default function BookingDialog({ open, onClose, initial, onBooked }: { open: boolean; onClose: () => void; initial?: BookingTarget; onBooked?: (reservation: Reservation) => void }) {
   const theme = useTheme()
-  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'))
+  const phone = useMediaQuery(theme.breakpoints.down('sm'))
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
-  const currentUser = useAppSelector((state) => state.auth.user)
-  const isStaff = currentUser?.role === 'ADMIN' || currentUser?.role === 'MANAGER'
+  const me = useAppSelector((state) => state.auth.user)
+  const staff = me?.role === 'ADMIN' || me?.role === 'MANAGER'
 
   const [siteId, setSiteId] = useState<number | ''>('')
   const [zoneId, setZoneId] = useState<number | ''>('')
   const [spaceId, setSpaceId] = useState<number | ''>('')
   const [driverId, setDriverId] = useState<number | ''>('')
-  const [step, setStep] = useState(0)
   const [vehicleId, setVehicleId] = useState<number | ''>('')
+  const [arriveNow, setArriveNow] = useState(true)
   const [start, setStart] = useState('')
-  const [end, setEnd] = useState('')
+  const [hours, setHours] = useState(2)
 
-  // Fresh defaults every time the dialog opens, so "now" is never stale.
+  const sitesQuery = useQuery({ queryKey: queryKeys.places.list({}), queryFn: () => placesApi.search({}), enabled: open })
+  const zonesQuery = useQuery({ queryKey: queryKeys.places.zones(Number(siteId)), queryFn: () => placesApi.zones(Number(siteId)), enabled: open && siteId !== '' })
+  const spacesQuery = useQuery({ queryKey: queryKeys.places.spaces(Number(siteId), Number(zoneId)), queryFn: () => placesApi.spaces(Number(siteId), Number(zoneId)), enabled: open && siteId !== '' && zoneId !== '', refetchInterval: 5000 })
+  const usersQuery = useQuery({ queryKey: queryKeys.users.all, queryFn: () => usersApi.list(), enabled: open && staff })
+  const ownerId = staff ? (driverId === '' ? undefined : Number(driverId)) : undefined
+  const vehiclesQuery = useQuery({ queryKey: queryKeys.vehicles.list(ownerId), queryFn: () => vehiclesApi.list(ownerId), enabled: open && (!staff || driverId !== '') })
+  const vehicles = useMemo(() => (vehiclesQuery.data ?? []).filter((vehicle) => vehicle.active), [vehiclesQuery.data])
+
+  // A place with one area needs no second question.
   useEffect(() => {
-    if (open) setStep(0)
-  }, [open])
+    if (open && zoneId === '' && zonesQuery.data?.length) setZoneId([...zonesQuery.data].sort((a, b) => b.availableSpaces - a.availableSpaces)[0].id)
+  }, [open, zoneId, zonesQuery.data])
 
+  const window_ = useMemo(() => {
+    const from = arriveNow ? new Date() : new Date(start)
+    return { from, to: new Date(from.getTime() + hours * HOUR) }
+  }, [arriveNow, start, hours])
+  const bookingsQuery = useQuery({ queryKey: queryKeys.reservations.list(), queryFn: () => reservationsApi.list(), enabled: open })
+  // A car can only be in one place: find the booking that is in the way, if any.
+  const clashes = useMemo(() => {
+    const open_ = (bookingsQuery.data ?? []).filter((item) => ['PENDING', 'CONFIRMED', 'ACTIVE'].includes(item.status))
+    return new Map(open_.filter((item) => Date.parse(item.startTime) < window_.to.getTime() && Date.parse(item.endTime) > window_.from.getTime()).map((item) => [item.vehicleId, item]))
+  }, [bookingsQuery.data, window_])
+  const clash = vehicleId === '' ? undefined : clashes.get(Number(vehicleId))
   useEffect(() => {
-    if (!open) return
-    const defaults = defaultBookingWindow()
-    setSiteId(initial?.siteId ?? '')
-    setZoneId(initial?.zoneId ?? '')
-    setSpaceId(initial?.spaceId ?? '')
-    setDriverId(currentUser?.id ?? '')
-    setVehicleId('')
-    // Picking a specific bay usually means "I'm here now"; otherwise suggest the next quarter hour.
-    setStart(initial?.spaceId ? toLocalInputValue(new Date()) : defaults.start)
-    setEnd(initial?.spaceId ? toLocalInputValue(new Date(Date.now() + 2 * 3_600_000)) : defaults.end)
-  }, [open, initial?.siteId, initial?.zoneId, initial?.spaceId, currentUser?.id])
+    if (open && vehicleId === '' && vehicles.length > 0 && !bookingsQuery.isLoading) setVehicleId((vehicles.find((vehicle) => !clashes.has(vehicle.id)) ?? vehicles[0]).id)
+  }, [open, vehicleId, vehicles, clashes, bookingsQuery.isLoading])
+  const problem = bookingWindowProblem({ start: window_.from, end: window_.to })
+  const soon = window_.from.getTime() <= Date.now() + HOLD_WINDOW_MS
 
-  const sitesQuery = useQuery({
-    queryKey: queryKeys.places.list({}),
-    queryFn: () => placesApi.search({}),
-    enabled: open,
-  })
-  const zonesQuery = useQuery({
-    queryKey: queryKeys.places.zones(Number(siteId)),
-    queryFn: () => placesApi.zones(Number(siteId)),
-    enabled: open && siteId !== '',
-  })
-  const spacesQuery = useQuery({
-    queryKey: queryKeys.places.spaces(Number(siteId), Number(zoneId)),
-    queryFn: () => placesApi.spaces(Number(siteId), Number(zoneId)),
-    enabled: open && siteId !== '' && zoneId !== '',
-  })
-  const usersQuery = useQuery({
-    queryKey: queryKeys.users.all,
-    queryFn: () => usersApi.list(),
-    enabled: open && isStaff,
-  })
-  const ownerId = isStaff ? (driverId === '' ? undefined : Number(driverId)) : undefined
-  const vehiclesQuery = useQuery({
-    queryKey: queryKeys.vehicles.list(ownerId),
-    queryFn: () => vehiclesApi.list(ownerId),
-    enabled: open && (!isStaff || driverId !== ''),
-  })
-  const vehicles = (vehiclesQuery.data ?? []).filter((vehicle) => vehicle.active)
-
-  // Pre-select the only vehicle, or the first one, once they load.
-  useEffect(() => {
-    if (open && vehicleId === '' && vehicles.length > 0) {
-      setVehicleId(vehicles[0].id)
-    }
-  }, [open, vehicleId, vehicles])
-
-  const startDate = useMemo(() => new Date(start), [start])
-  const endDate = useMemo(() => new Date(end), [end])
-  const windowError = start && end ? bookingWindowProblem({ start: startDate, end: endDate }) : 'Pick a start and end time'
-  const startsSoon = !Number.isNaN(startDate.getTime()) && startDate.getTime() <= Date.now() + HOLD_WINDOW_MS
-
-  const quoteKey = useDebouncedValue(
-    !windowError && siteId !== '' ? { siteId: Number(siteId), start: startDate.toISOString(), end: endDate.toISOString() } : null,
-    350,
-  )
+  const quoteKey = useDebouncedValue(open && !problem && siteId !== '' ? `${siteId}|${window_.from.toISOString()}|${window_.to.toISOString()}` : '', 250)
   const quoteQuery = useQuery({
     queryKey: ['quote', quoteKey],
-    queryFn: () => placesApi.quote(quoteKey!.siteId, quoteKey!.start, quoteKey!.end),
-    enabled: open && quoteKey !== null,
+    queryFn: () => {
+      const [site, from, to] = quoteKey.split('|')
+      return placesApi.quote(Number(site), from, to)
+    },
+    enabled: open && quoteKey !== '',
+    placeholderData: (previous) => previous,
   })
+  const quote = quoteQuery.data
 
-  const selectedZone = zonesQuery.data?.find((zone) => zone.id === zoneId)
-  const selectedSpace = spacesQuery.data?.find((space) => space.id === spaceId)
+  const place = sitesQuery.data?.find((item) => item.siteId === siteId)
+  const zone = zonesQuery.data?.find((item) => item.id === zoneId)
+  const bay = spacesQuery.data?.find((item) => item.id === spaceId)
+  const placeFixed = Boolean(initial?.siteId)
+  // Someone else can park in the chosen bay while this window is open.
+  const taken = Boolean(soon && bay && bay.status !== 'AVAILABLE')
+  const instead = taken && bay ? nearestFree(spacesQuery.data ?? [], bay) : undefined
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      reservationsApi.create({
-        userId: isStaff && driverId !== '' ? Number(driverId) : undefined,
+  const create = useMutation({
+    mutationFn: () => {
+      const from = arriveNow ? new Date() : window_.from
+      return reservationsApi.create({
+        userId: staff && driverId !== '' ? Number(driverId) : undefined,
         vehicleId: Number(vehicleId),
         zoneId: Number(zoneId),
         assignedSpaceId: spaceId === '' ? null : Number(spaceId),
-        startTime: startDate.toISOString(),
-        endTime: endDate.toISOString(),
-      }),
+        startTime: from.toISOString(),
+        endTime: new Date(from.getTime() + hours * HOUR).toISOString(),
+      })
+    },
     onSuccess: (reservation) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.reservations.all })
-      queryClient.invalidateQueries({ queryKey: queryKeys.places.all })
-      queryClient.invalidateQueries({ queryKey: queryKeys.zones.all })
-      queryClient.invalidateQueries({ queryKey: queryKeys.spaces.all })
-      enqueueSnackbar(
-        `Booked ${reservation.assignedSpaceCode ? `bay ${reservation.assignedSpaceCode}` : 'a bay'} · ${reservation.code}`,
-        { variant: 'success' },
-      )
+      for (const key of [queryKeys.reservations.all, queryKeys.places.all, queryKeys.zones.all, queryKeys.spaces.all]) void queryClient.invalidateQueries({ queryKey: key })
+      enqueueSnackbar(`Bay ${reservation.assignedSpaceCode ?? ''} is yours`, { variant: 'success' })
       onBooked?.(reservation)
       onClose()
     },
-    onError: (error) => enqueueSnackbar(apiErrorMessage(error), { variant: 'error' }),
+    onError: () => {
+      void spacesQuery.refetch()
+      void bookingsQuery.refetch()
+    },
   })
+  const { reset: resetCreate } = create
 
-  const canSubmit =
-    siteId !== '' && zoneId !== '' && vehicleId !== '' && !windowError && !createMutation.isPending
-  const canAdvance = step === 0 ? siteId !== '' && zoneId !== '' : vehicleId !== '' && start !== '' && end !== ''
+  // Fresh every time it opens, so "now" is never stale.
+  useEffect(() => {
+    if (!open) return
+    setSiteId(initial?.siteId ?? '')
+    setZoneId(initial?.zoneId ?? '')
+    setSpaceId(initial?.spaceId ?? '')
+    setDriverId(staff ? '' : (me?.id ?? ''))
+    setVehicleId('')
+    setArriveNow(true)
+    setStart(defaultBookingWindow().start)
+    setHours(2)
+    resetCreate()
+  }, [open, initial?.siteId, initial?.zoneId, initial?.spaceId, me?.id, staff, resetCreate])
+
+  const ready = siteId !== '' && zoneId !== '' && vehicleId !== '' && !problem && !taken && !clash && !create.isPending
+  const noCar = !vehiclesQuery.isLoading && vehicles.length === 0 && (!staff || driverId !== '')
 
   return (
-    <Dialog open={open} onClose={createMutation.isPending ? undefined : onClose} maxWidth="sm" fullWidth fullScreen={fullScreen}>
-      <DialogTitle sx={stepperTitle}>{STEP_LABELS[step]}</DialogTitle>
-      <DialogContent>
-        <StepRail step={step} />
-        <Stack spacing={2} sx={{ mt: 2 }}>
-          {/* Step 1 — Where: place, area, bay */}
-          {step === 0 && isStaff ? (
-            <TextField
-              select
-              label="Driver"
-              value={driverId}
-              onChange={(event) => {
-                setDriverId(Number(event.target.value))
-                setVehicleId('')
-              }}
-              helperText="Staff can book on behalf of a driver"
-              fullWidth
-            >
-              {(usersQuery.data ?? []).map((user) => (
-                <MenuItem key={user.id} value={user.id}>
-                  {user.fullName} · {user.email}
-                </MenuItem>
-              ))}
-            </TextField>
-          ) : null}
+    <Dialog open={open} onClose={create.isPending ? undefined : onClose} maxWidth="xs" fullWidth fullScreen={phone} aria-labelledby="book-title">
+      <form
+        className="book"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (ready) create.mutate()
+        }}
+      >
+        <header>
+          <div>
+            <h2 id="book-title">{bay ? `Bay ${bay.code}` : 'Book a bay'}</h2>
+            {placeFixed && place ? <p>{[place.name, zone?.name].filter(Boolean).join(', ')}</p> : null}
+          </div>
+          <IconButton aria-label="Close" onClick={onClose} disabled={create.isPending}>
+            <CloseRoundedIcon />
+          </IconButton>
+        </header>
 
-          {step === 0 ? (
-            <>
+        {taken && bay ? (
+          <Alert
+            severity="warning"
+            action={
+              instead ? (
+                <Button size="small" color="inherit" onClick={() => setSpaceId(instead.id)}>
+                  Take {instead.code}
+                </Button>
+              ) : undefined
+            }
+          >
+            {instead ? `Bay ${bay.code} was just taken.` : `Bay ${bay.code} was just taken, and this level is full now.`}
+          </Alert>
+        ) : null}
+
+        {staff ? (
+          <TextField
+            select
+            label="Driver"
+            value={driverId}
+            onChange={(event) => {
+              setDriverId(Number(event.target.value))
+              setVehicleId('')
+            }}
+            fullWidth
+          >
+            {(usersQuery.data ?? []).map((user) => (
+              <MenuItem key={user.id} value={user.id}>
+                {user.fullName}
+              </MenuItem>
+            ))}
+          </TextField>
+        ) : null}
+
+        {!placeFixed ? (
           <TextField
             select
             label="Place"
-            value={siteId}
+            value={sitesQuery.data ? siteId : ''}
             onChange={(event) => {
               setSiteId(Number(event.target.value))
               setZoneId('')
               setSpaceId('')
             }}
-            fullWidth
-            disabled={sitesQuery.isLoading}
-            helperText={sitesQuery.isError ? apiErrorMessage(sitesQuery.error) : undefined}
             error={sitesQuery.isError}
+            helperText={sitesQuery.isError ? apiErrorMessage(sitesQuery.error) : undefined}
+            fullWidth
           >
-            {(sitesQuery.data ?? []).map((place) => (
-              <MenuItem key={place.siteId} value={place.siteId}>
-                {place.name}
-                <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                  {place.hourlyRate ? `${formatMoney(place.hourlyRate)}/h` : 'Free'} · {place.availableSpaces} free
-                </Typography>
+            {(sitesQuery.data ?? []).map((item) => (
+              <MenuItem key={item.siteId} value={item.siteId} disabled={item.availableSpaces === 0}>
+                <span className="book-option">
+                  {item.name} <small>{item.availableSpaces === 0 ? 'full' : `${item.availableSpaces} free`}</small>
+                </span>
               </MenuItem>
             ))}
           </TextField>
+        ) : null}
 
-          <TextField
-            select
-            label="Parking area"
-            value={zoneId}
-            onChange={(event) => {
-              setZoneId(Number(event.target.value))
-              setSpaceId('')
-            }}
-            fullWidth
-            disabled={siteId === '' || zonesQuery.isLoading}
-          >
-            {(zonesQuery.data ?? []).map((zone) => (
-              <MenuItem key={zone.id} value={zone.id}>
-                {zone.name}
-                {zone.floor ? ` · ${zone.floor}` : ''} ({zone.availableSpaces} of {zone.totalSpaces} free)
-              </MenuItem>
-            ))}
-          </TextField>
-
-          <TextField
-            select
-            label="Bay"
-            value={spaceId}
-            onChange={(event) => setSpaceId(event.target.value === '' ? '' : Number(event.target.value))}
-            fullWidth
-            disabled={zoneId === '' || spacesQuery.isLoading}
-            helperText="Leave on auto-assign and we pick a free bay for your time slot"
-            SelectProps={{ displayEmpty: true }}
-            InputLabelProps={{ shrink: true }}
-          >
-            <MenuItem value="">Auto-assign</MenuItem>
-            {(spacesQuery.data ?? []).map((space) => {
-              const blocked =
-                space.status === 'OUT_OF_SERVICE' || (startsSoon && space.status !== 'AVAILABLE')
-              return (
-                <MenuItem key={space.id} value={space.id} disabled={blocked}>
-                  {space.code}
-                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                    {space.status === 'AVAILABLE' ? 'free now' : space.status.toLowerCase().replace('_', ' ')}
-                  </Typography>
-                </MenuItem>
-              )
-            })}
-          </TextField>
-            </>
-          ) : null}
-
-          {/* Step 2 — When: vehicle, arrival window */}
-          {step >= 1 ? (
-            <>
-          <TextField
-            select
-            label="Vehicle"
-            value={vehicleId}
-            onChange={(event) => setVehicleId(Number(event.target.value))}
-            fullWidth
-            disabled={vehiclesQuery.isLoading || vehicles.length === 0}
-          >
-            {vehicles.map((vehicle) => (
-              <MenuItem key={vehicle.id} value={vehicle.id}>
-                {vehicle.plateNumber}
-                {vehicle.make ? ` · ${vehicle.make} ${vehicle.model ?? ''}` : ''}
-              </MenuItem>
-            ))}
-          </TextField>
-          {!vehiclesQuery.isLoading && vehicles.length === 0 && (!isStaff || driverId !== '') && (
-            <Alert
-              severity="info"
-              action={
-                !isStaff || driverId === currentUser?.id ? (
-                  <Button component={RouterLink} to="/vehicles" size="small" onClick={onClose}>
-                    Add vehicle
-                  </Button>
-                ) : undefined
-              }
-            >
-              {isStaff && driverId !== currentUser?.id
-                ? 'This driver has no vehicles registered.'
-                : 'Add a vehicle before booking.'}
-            </Alert>
-          )}
-
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-            <TextField
-              label="From"
-              type="datetime-local"
-              value={start}
-              onChange={(event) => setStart(event.target.value)}
-              fullWidth
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ min: toLocalInputValue(new Date()) }}
-            />
-            <TextField
-              label="Until"
-              type="datetime-local"
-              value={end}
-              onChange={(event) => setEnd(event.target.value)}
-              fullWidth
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ min: start || undefined }}
-            />
-          </Stack>
-            </>
-          ) : null}
-
-          {/* Step 3 — Confirm: the server quote */}
-          {step < 2 ? null : windowError ? (
-            <Alert severity="warning">{windowError}</Alert>
-          ) : (
-            <Paper variant="outlined" sx={{ p: 2 }}>
-              <Stack spacing={1}>
-                <SummaryRow label="Area" value={selectedZone?.name ?? '—'} />
-                <SummaryRow label="Bay" value={selectedSpace?.code ?? 'Auto-assigned'} />
-                <SummaryRow
-                  label="Duration"
-                  value={quoteQuery.data ? `${quoteQuery.data.billableHours} h billed` : '—'}
-                />
-                <Divider />
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography fontWeight={700}>Estimated price</Typography>
-                  {quoteQuery.isFetching ? (
-                    <QuoteShimmer />
-                  ) : quoteQuery.data ? (
-                    quoteQuery.data.complimentary ? (
-                      <NumericReadout value={0} suffix="Free" size={26} color="var(--color-status-free)" />
-                    ) : (
-                      <NumericReadout value={quoteQuery.data.amount} prefix="₹" size={26} duration={300} />
-                    )
-                  ) : (
-                    <NumericReadout value={0} prefix="₹" size={26} color="var(--color-text-tertiary)" />
-                  )}
-                </Stack>
-                <Typography variant="caption" color="text.secondary">
-                  {quoteQuery.data?.complimentary
-                    ? 'Complimentary parking for visitors - nothing to pay.'
-                    : 'Charged per started hour for the slot you hold; staying longer is billed at check-out. ' +
-                      'Bookings not checked in within 15 minutes of the start time expire.'}
-                </Typography>
-              </Stack>
-            </Paper>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={step === 0 ? onClose : () => setStep((value) => value - 1)} disabled={createMutation.isPending}>
-          {step === 0 ? 'Cancel' : 'Back'}
-        </Button>
-        {step < 2 ? (
-          <Button variant="contained" onClick={() => setStep((value) => value + 1)} disabled={!canAdvance}>
-            Continue
-          </Button>
-        ) : (
-          <Button variant="contained" onClick={() => createMutation.mutate()} disabled={!canSubmit}>
-            {createMutation.isPending ? 'Booking…' : 'Confirm booking'}
-          </Button>
-        )}
-      </DialogActions>
-    </Dialog>
-  )
-}
-
-const STEP_LABELS = ['Where', 'When', 'Confirm'] as const
-
-/** Three quiet ticks. The active step is the only one lit. */
-function StepRail({ step }: { step: number }) {
-  return (
-    <div style={stepRail}>
-      {STEP_LABELS.map((label, index) => {
-        const lit = index <= step
-        return (
-          <div key={label} style={{ flex: 1, gap: 6 }}>
-            <div style={{ height: 2, background: lit ? 'var(--color-holo)' : 'var(--color-hairline)' }} />
-            <span style={{ ...stepLabel, color: index === step ? 'var(--color-holo)' : 'var(--color-text-tertiary)' }}>
-              {label}
-            </span>
+        {!initial?.spaceId ? (
+          <div className="book-pair">
+            {(zonesQuery.data?.length ?? 0) > 1 ? (
+              <TextField
+                select
+                label="Level"
+                value={zoneId}
+                onChange={(event) => {
+                  setZoneId(Number(event.target.value))
+                  setSpaceId('')
+                }}
+                fullWidth
+              >
+                {(zonesQuery.data ?? []).map((item) => (
+                  <MenuItem key={item.id} value={item.id}>
+                    <span className="book-option">
+                      {item.name} <small>{item.availableSpaces} free</small>
+                    </span>
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : null}
+            <TextField select label="Bay" value={spacesQuery.data ? spaceId : ''} onChange={(event) => setSpaceId(event.target.value === '' ? '' : Number(event.target.value))} disabled={zoneId === ''} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }} fullWidth>
+              <MenuItem value="">Any free bay</MenuItem>
+              {(spacesQuery.data ?? [])
+                .filter((space) => space.status !== 'OUT_OF_SERVICE' && (!soon || space.status === 'AVAILABLE'))
+                .map((space) => (
+                  <MenuItem key={space.id} value={space.id}>
+                    {space.code}
+                  </MenuItem>
+                ))}
+            </TextField>
           </div>
-        )
-      })}
-    </div>
-  )
-}
+        ) : null}
 
-/** Shimmer placeholder. A spinner is only ever used inside a button. */
-function QuoteShimmer() {
-  return (
-    <div style={shimmer}>
-      <div style={shimmerSweep} />
-    </div>
-  )
-}
+        <TextField select label="Car" value={vehicles.some((vehicle) => vehicle.id === vehicleId) ? vehicleId : ''} onChange={(event) => setVehicleId(Number(event.target.value))} disabled={vehicles.length === 0} fullWidth>
+          {vehicles.map((vehicle) => (
+            <MenuItem key={vehicle.id} value={vehicle.id}>
+              <span className="book-option">
+                <span className="mono">{vehicle.plateNumber}</span> <small>{clashes.has(vehicle.id) ? `booked ${windowLabel(clashes.get(vehicle.id)!)}` : [vehicle.make, vehicle.model].filter(Boolean).join(' ')}</small>
+              </span>
+            </MenuItem>
+          ))}
+        </TextField>
+        {clash ? (
+          <Alert severity="info">
+            This car is booked at {clash.siteName}, {windowLabel(clash)}. Choose another car or time.
+          </Alert>
+        ) : null}
+        {noCar ? (
+          <Alert
+            severity="info"
+            action={
+              !staff || driverId === me?.id ? (
+                <Button component={RouterLink} to="/vehicles" size="small" onClick={onClose}>
+                  Add a car
+                </Button>
+              ) : undefined
+            }
+          >
+            {staff && driverId !== me?.id ? 'This driver has no car on file.' : 'Add your car first, so the gate knows it.'}
+          </Alert>
+        ) : null}
 
-const stepperTitle = {
-  fontSize: 11,
-  fontWeight: 600,
-  letterSpacing: '0.12em',
-  textTransform: 'uppercase' as const,
-  color: 'var(--color-text-secondary)',
-}
+        <fieldset>
+          <legend>Arriving</legend>
+          <div className="book-pair">
+            <div className="segments">
+              <button type="button" aria-pressed={arriveNow} onClick={() => setArriveNow(true)}>
+                Now
+              </button>
+              <button type="button" aria-pressed={!arriveNow} onClick={() => setArriveNow(false)}>
+                Later
+              </button>
+            </div>
+            {!arriveNow ? <TextField type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} inputProps={{ min: toLocalInputValue(new Date()), 'aria-label': 'Arriving at' }} fullWidth /> : null}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Staying</legend>
+          <div className="segments">
+            {LENGTHS.map((length) => (
+              <button key={length} type="button" aria-pressed={hours === length} onClick={() => setHours(length)}>
+                {length} h
+              </button>
+            ))}
+          </div>
+        </fieldset>
 
-const stepRail: import('react').CSSProperties = { display: 'flex', gap: 10, marginTop: 4 }
+        {create.isError ? <Alert severity="error">{apiErrorMessage(create.error)}</Alert> : null}
 
-const stepLabel: import('react').CSSProperties = {
-  fontSize: 11,
-  fontWeight: 600,
-  letterSpacing: '0.06em',
-  textTransform: 'uppercase',
-}
-
-const shimmer: import('react').CSSProperties = {
-  height: 20,
-  width: 110,
-  borderRadius: 6,
-  background: 'var(--color-hairline)',
-  overflow: 'hidden',
-  position: 'relative',
-}
-
-const shimmerSweep: import('react').CSSProperties = {
-  position: 'absolute',
-  inset: 0,
-  background: 'linear-gradient(90deg, transparent, var(--color-holo-soft), transparent)',
-  animation: 'starkShimmer 1400ms ease-in-out infinite',
-}
-
-function SummaryRow({ label, value }: { label: string; value: string }) {
-  return (
-    <Stack direction="row" justifyContent="space-between">
-      <Typography variant="body2" color="text.secondary">
-        {label}
-      </Typography>
-      <Typography variant="body2" fontWeight={600}>
-        {value}
-      </Typography>
-    </Stack>
+        <footer>
+          <div aria-live="polite">
+            {problem ? (
+              <p style={{ color: 'var(--color-status-occupied)' }}>{problem}</p>
+            ) : (
+              <>
+                <span className="book-price">{quote ? quote.complimentary ? 'Free' : <NumericReadout value={quote.amount} prefix="₹" size={28} duration={250} /> : '—'}</span>
+                <p>
+                  until {format(window_.to, window_.to.toDateString() === new Date().toDateString() ? 'HH:mm' : 'EEE HH:mm')}
+                  {quote && !quote.complimentary && place?.hourlyRate ? `, ${formatMoney(place.hourlyRate)} an hour` : ''}
+                </p>
+              </>
+            )}
+          </div>
+          <Button type="submit" variant="contained" size="large" disabled={!ready}>
+            {create.isPending ? 'Booking' : 'Book'}
+          </Button>
+        </footer>
+        <p className="quiet" style={{ fontSize: 13 }}>
+          Pay when you leave. We hold the bay for 15 minutes after your start time.{' '}
+          {!placeFixed && siteId !== '' ? (
+            <button
+              type="button"
+              className="text-button"
+              style={{ margin: 0, padding: 0, fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3 }}
+              onClick={() => {
+                onClose()
+                navigate(`/places/${siteId}`)
+              }}
+            >
+              See the bays in 3D
+            </button>
+          ) : null}
+        </p>
+      </form>
+    </Dialog>
   )
 }

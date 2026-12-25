@@ -5,7 +5,6 @@ import type { MySession } from '../types'
 import { useSnackbar } from 'notistack'
 import PageHeader from '../components/PageHeader'
 import StatusChip from '../components/StatusChip'
-import ActiveStayCard from '../components/ActiveStayCard'
 import { changePassword, updateProfile } from '../api/auth'
 import { mySessionsApi } from '../api/sessions'
 import { apiErrorMessage } from '../api/client'
@@ -17,13 +16,9 @@ import { MIN_PASSWORD_LENGTH, passwordProblem, phoneProblem } from '../utils/val
 import { formatMoney } from '../utils/format'
 
 export default function ProfilePage() {
-  const user = useAppSelector((state) => state.auth.user)
-  const isDriver = user?.role === 'USER'
-
   return (
     <div>
-      <PageHeader title="Profile" subtitle="Your details, password and parking payments." />
-      {isDriver && <ActiveStayCard />}
+      <PageHeader title="Profile" />
       <Grid container spacing={3}>
         <Grid item xs={12} md={6}>
           <DetailsCard />
@@ -65,10 +60,10 @@ function DetailsCard() {
   return (
     <Card sx={{ height: '100%' }}>
       <CardContent>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" sx={{ mb: 5 }}>
           Your details
         </Typography>
-        <Stack spacing={2}>
+        <Stack spacing={5}>
           <TextField label="Email" value={user?.email ?? ''} disabled fullWidth helperText="Contact an admin to change your email" />
           <TextField
             label="Full name"
@@ -128,11 +123,11 @@ function PasswordCard() {
   return (
     <Card sx={{ height: '100%' }}>
       <CardContent>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" sx={{ mb: 5 }}>
           Change password
         </Typography>
         <Stack
-          spacing={2}
+          spacing={5}
           component="form"
           onSubmit={(event) => {
             event.preventDefault()
@@ -201,7 +196,7 @@ function DuesCard() {
         {query.isError && <Alert severity="error">{apiErrorMessage(query.error)}</Alert>}
         {due.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            You are all settled - nothing to pay.
+            Everything is paid.
           </Typography>
         ) : (
           <Stack spacing={1.5}>

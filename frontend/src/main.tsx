@@ -8,7 +8,9 @@ import { store } from './store'
 import { ColorModeProvider } from './theme/ColorModeProvider'
 import App from './App'
 import { apiErrorStatus } from './api/client'
+import './fonts.css'
 import './index.css'
+import './app.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -23,6 +25,11 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+// Lets the app open from the home screen and without a connection. Not in development, where it would hide changes.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js').catch(() => undefined))
+}
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

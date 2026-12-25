@@ -8,7 +8,6 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   MenuItem,
   Stack,
   Switch,
@@ -19,12 +18,11 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Tooltip,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useSnackbar } from 'notistack'
+import RowActions from '../components/RowActions'
+import StatusChip from '../components/StatusChip'
 import PageHeader from '../components/PageHeader'
 import LoadingState from '../components/LoadingState'
 import EmptyState from '../components/EmptyState'
@@ -120,7 +118,6 @@ export default function UsersPage() {
     <div>
       <PageHeader
         title="Users"
-        subtitle="Manage accounts, roles and organization membership."
         action={
           <Button
             variant="contained"
@@ -160,34 +157,22 @@ export default function UsersPage() {
                   <TableCell sx={{ fontWeight: 600 }}>{user.fullName}</TableCell>
                   <TableCell>{user.email}</TableCell>
                   <TableCell>
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={user.role}
-                      color={user.role === 'ADMIN' ? 'secondary' : user.role === 'MANAGER' ? 'primary' : 'default'}
-                    />
+                    <StatusChip kind="role" value={user.role} />
                   </TableCell>
                   <TableCell>{user.organizationName ?? '—'}</TableCell>
                   <TableCell>
-                    <Chip
-                      size="small"
-                      label={user.enabled ? 'Active' : 'Disabled'}
-                      color={user.enabled ? 'success' : 'default'}
-                    />
+                    {user.enabled ? 'Active' : <Chip size="small" label="Disabled" variant="outlined" />}
                   </TableCell>
                   <TableCell align="right">
-                    <IconButton size="small" onClick={() => edit(user)}>
-                      <EditRoundedIcon fontSize="small" />
-                    </IconButton>
-                    <Tooltip title="Delete">
-                      <IconButton size="small" color="error" onClick={async () => {
-                          if (await confirm({ title: 'Delete user?', message: `${user.fullName} (${user.email}) will be removed. Users with bookings or vehicles cannot be deleted - disable them instead.`, confirmLabel: 'Delete' })) {
-                            deleteMutation.mutate(user.id)
-                          }
-                        }}>
-                        <DeleteOutlineRoundedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    <RowActions
+                      name={user.fullName}
+                      onEdit={() => edit(user)}
+                      onDelete={async () => {
+                      if (await confirm({ title: 'Delete user?', message: `${user.fullName} (${user.email}) will be removed. Users with bookings or vehicles cannot be deleted - disable them instead.`, confirmLabel: 'Delete' })) {
+                        deleteMutation.mutate(user.id)
+                      }
+                      }}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
@@ -199,7 +184,7 @@ export default function UsersPage() {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{form.id ? 'Edit user' : 'New user'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+          <Stack spacing={5} sx={{ mt: 2 }}>
             <TextField
               label="Full name"
               value={form.fullName}
@@ -225,7 +210,7 @@ export default function UsersPage() {
               fullWidth
               helperText={form.id ? 'Leave blank to keep current password' : 'At least 6 characters'}
             />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 5, sm: 3 }}>
               <TextField
                 select
                 label="Role"
@@ -235,7 +220,7 @@ export default function UsersPage() {
               >
                 {ROLES.map((role) => (
                   <MenuItem key={role} value={role}>
-                    {role}
+                    {{ ADMIN: 'Admin', MANAGER: 'Manager', USER: 'Driver' }[role]}
                   </MenuItem>
                 ))}
               </TextField>

@@ -13,7 +13,7 @@ export default function LoadingState({ minHeight = 240 }: { minHeight?: number }
         animation="wave"
         variant="rounded"
         height={Math.min(minHeight, 320)}
-        sx={{ borderRadius: radius.panel, bgcolor: theme.stark.hairline }}
+        sx={{ borderRadius: `${radius.panel}px`, bgcolor: theme.stark.hairline }}
       />
     </div>
   )

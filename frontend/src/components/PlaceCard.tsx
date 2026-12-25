@@ -1,23 +1,14 @@
-import { useState, type CSSProperties } from 'react'
+import type { CSSProperties } from 'react'
 import { useTheme } from '@mui/material'
 import type { Theme } from '@mui/material/styles'
 import { motion as framer } from 'framer-motion'
 import PlacePhotoSlideshow from './PlacePhotoSlideshow'
-import { AvailabilityDot } from './StatusChip'
 import { radius } from '../theme'
 import type { PlaceSummary } from '../types'
 
-/**
- * 16:10 photo, gradient scrim, one status capsule, name, one meta line.
- * Address and totals are deliberately absent — they live on the detail page.
- */
+/** Photo, how many bays are free, name, one line of facts. The rest is on the place's own page. */
 export default function PlaceCard({
-  place,
-  index,
-  hovered,
-  onHover,
-  onOpen,
-  summary,
+  place, index, hovered, onHover, onOpen, summary,
 }: {
   place: PlaceSummary
   index: number
@@ -27,64 +18,41 @@ export default function PlaceCard({
   summary: string
 }) {
   const theme = useTheme()
-  const [expanded, setExpanded] = useState(false)
-  const full = place.totalSpaces > 0 && place.availableSpaces === 0
+  const full = place.availableSpaces === 0
+  const share = place.totalSpaces > 0 ? place.availableSpaces / place.totalSpaces : 0
+  const tone = theme.stark.status[full ? 'occupied' : share < 0.2 ? 'reserved' : 'free']
 
   return (
     <framer.div
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      whileHover={{ y: -3 }}
-      whileTap={{ scale: 0.99 }}
       transition={{ duration: 0.26, delay: Math.min(index * 0.03, 0.2), ease: [0.2, 0.8, 0.2, 1] }}
-      onMouseEnter={() => {
-        onHover(place.siteId)
-        setExpanded(true)
-      }}
-      onMouseLeave={() => {
-        onHover(null)
-        setExpanded(false)
-      }}
-      onFocus={() => onHover(place.siteId)}
+      onMouseEnter={() => onHover(place.siteId)}
+      onMouseLeave={() => onHover(null)}
       style={{ height: '100%' }}
     >
       <a
         href={`/places/${place.siteId}`}
         onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return
           event.preventDefault()
           onOpen()
         }}
-        aria-label={`${place.name}, ${full ? 'currently full' : `${place.availableSpaces} bays free`}`}
+        onFocus={() => onHover(place.siteId)}
+        onBlur={() => onHover(null)}
+        aria-label={`${place.name}, ${full ? 'full right now' : `${place.availableSpaces} of ${place.totalSpaces} bays free`}, ${summary}`}
         style={card(theme, hovered)}
       >
-        <span style={media}>
-          <PlacePhotoSlideshow
-            photos={place.photoUrls}
-            coverImageUrl={place.coverImageUrl}
-            height="100%"
-            autoPlay={false}
-            isHovered={hovered}
-          />
-          <span style={capsule(theme, full ? 'occupied' : 'free')}>
-            <AvailabilityDot free={full ? 0 : place.availableSpaces} total={place.totalSpaces} />
-            <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {full ? 'Full' : `${place.availableSpaces} free`}
-            </span>
+        <span style={{ position: 'relative', display: 'block', aspectRatio: '16 / 10', overflow: 'hidden' }}>
+          <PlacePhotoSlideshow photos={place.photoUrls} coverImageUrl={place.coverImageUrl} height="100%" autoPlay={false} isHovered={hovered} />
+          <span style={capsule}>
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: tone }} />
+            {full ? 'Full' : `${place.availableSpaces} free`}
           </span>
         </span>
-
-        <span style={body}>
-          <span style={name}>{place.name}</span>
-          <span style={meta(theme)}>{summary}</span>
-          <span
-            style={{
-              ...detail(theme),
-              maxHeight: expanded ? 40 : 0,
-              opacity: expanded ? 1 : 0,
-            }}
-          >
-            {[place.address, place.city].filter(Boolean).join(', ') || 'Hyderabad'} · {place.totalSpaces} bays
-          </span>
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '14px 16px 16px', flex: 1 }}>
+          <span style={{ ...oneLine, fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em', color: 'var(--color-text-primary)' }}>{place.name}</span>
+          <span style={{ ...oneLine, fontSize: 13.5, color: theme.palette.text.secondary }}>{summary}</span>
         </span>
       </a>
     </framer.div>
@@ -97,67 +65,15 @@ const card = (theme: Theme, hovered: boolean): CSSProperties => ({
   height: '100%',
   overflow: 'hidden',
   borderRadius: radius.panel,
-  border: `1px solid ${hovered ? theme.stark.hairlineStrong : theme.stark.hairline}`,
+  border: `1px solid ${hovered ? theme.stark.controlBorder : theme.stark.hairline}`,
   backgroundColor: theme.stark.surface,
   textDecoration: 'none',
-  boxShadow: hovered ? theme.stark.shadowLight : 'none',
   transition: 'border-color 120ms cubic-bezier(0.2,0.8,0.2,1)',
 })
 
-const media: CSSProperties = {
-  position: 'relative',
-  display: 'block',
-  aspectRatio: '16 / 10',
-  overflow: 'hidden',
+const capsule: CSSProperties = {
+  position: 'absolute', left: 12, bottom: 12, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '5px 11px', borderRadius: 999,
+  background: 'rgba(7, 9, 12, 0.72)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', color: '#fff', fontSize: 12.5, fontWeight: 500, fontVariantNumeric: 'tabular-nums',
 }
 
-const capsule = (theme: Theme, tone: 'free' | 'occupied'): CSSProperties => ({
-  position: 'absolute',
-  left: 12,
-  bottom: 12,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 7,
-  padding: '4px 10px',
-  borderRadius: 999,
-  background: 'var(--color-surface-glass)',
-  backdropFilter: 'blur(12px)',
-  WebkitBackdropFilter: 'blur(12px)',
-  border: `1px solid ${tone === 'free' ? theme.stark.status.free : theme.stark.status.occupied}`,
-  color: theme.palette.text.primary,
-  fontSize: 12,
-  fontWeight: 500,
-})
-
-const body: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 4,
-  padding: 16,
-  flex: 1,
-}
-
-const name: CSSProperties = {
-  fontSize: 15,
-  fontWeight: 600,
-  letterSpacing: '-0.01em',
-  color: 'var(--color-text-primary)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-}
-
-const meta = (theme: Theme): CSSProperties => ({
-  fontSize: 13,
-  color: theme.palette.text.secondary,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
-
-const detail = (theme: Theme): CSSProperties => ({
-  fontSize: 12,
-  color: theme.palette.text.tertiary,
-  overflow: 'hidden',
-  transition: 'max-height 220ms cubic-bezier(0.2,0.8,0.2,1), opacity 220ms',
-})
+const oneLine: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }

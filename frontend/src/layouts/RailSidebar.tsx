@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Box, Divider, IconButton, Stack, Typography, useTheme } from '@mui/material'
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded'
 import { LiveBadge } from '../components/Stark'
+import { LogoMark } from '../components/Logo'
 import { radius, timing } from '../theme'
 import type { RailNavItem } from './Rail'
 
@@ -12,10 +13,13 @@ const PIN_KEY = 'parksense.railPinned'
 
 export interface RailItem extends RailNavItem {
   roles?: string[]
+  /** Starts a new labelled group. */
+  group?: string
 }
 
 /**
- * Slim 72 px icon rail that expands to 240 px on hover or when pinned.
+ * Navigation with labels. On smaller laptops it folds to a 72 px icon rail that opens on hover; the
+ * arrow at the bottom keeps it open or folded, and the choice is remembered.
  * The active item is marked with a 2 px holo bar and a soft glow.
  */
 export default function RailSidebar({
@@ -29,7 +33,8 @@ export default function RailSidebar({
   const { pathname } = useLocation()
   const [pinned, setPinned] = useState(() => {
     try {
-      return localStorage.getItem(PIN_KEY) === '1'
+      const saved = localStorage.getItem(PIN_KEY)
+      return saved === null ? window.innerWidth >= 1200 : saved === '1'
     } catch {
       return false
     }
@@ -72,7 +77,10 @@ export default function RailSidebar({
 
       <Stack spacing={0.5} sx={{ px: expanded ? 1.5 : 1, py: 2, flex: 1, overflowY: 'auto' }}>
         {items.map((item) => (
-          <RailLink key={item.to} item={item} expanded={expanded} pathname={pathname} />
+          <Fragment key={item.to}>
+            {item.group ? <RailGroup label={item.group} expanded={expanded} /> : null}
+            <RailLink item={item} expanded={expanded} pathname={pathname} />
+          </Fragment>
         ))}
       </Stack>
 
@@ -88,6 +96,19 @@ export default function RailSidebar({
   )
 }
 
+function RailGroup({ label, expanded }: { label: string; expanded: boolean }) {
+  const theme = useTheme()
+  return (
+    <div style={{ height: 32, display: 'flex', alignItems: 'flex-end', padding: expanded ? '0 10px 6px' : '0 14px 12px' }}>
+      {expanded ? (
+        <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', color: theme.palette.text.tertiary, whiteSpace: 'nowrap' }}>{label}</span>
+      ) : (
+        <span style={{ flex: 1, height: 1, background: theme.stark.hairline }} />
+      )}
+    </div>
+  )
+}
+
 function RailFooter({
   expanded,
   connected,
@@ -99,15 +120,9 @@ function RailFooter({
   pinned: boolean
   onTogglePin: () => void
 }) {
-  const theme = useTheme()
   return (
-    <Stack spacing={1} sx={{ px: expanded ? 2 : 0, py: 2, alignItems: expanded ? 'flex-start' : 'center' }}>
-      <LiveBadge live={connected} />
-      {expanded ? (
-        <Typography variant="caption" sx={{ color: theme.palette.text.tertiary, whiteSpace: 'nowrap' }}>
-          {connected ? 'Realtime connected' : 'Realtime offline'}
-        </Typography>
-      ) : null}
+    <Stack direction={expanded ? 'row' : 'column'} spacing={1} sx={{ pl: expanded ? 5 : 0, pr: expanded ? 2 : 0, py: 1.5, alignItems: 'center', justifyContent: 'space-between' }}>
+      <LiveBadge live={connected} label={expanded ? (connected ? 'Live updates on' : 'Reconnecting') : undefined} />
       <IconButton
         size="small"
         aria-label={pinned ? 'Collapse navigation' : 'Expand navigation'}
@@ -116,7 +131,7 @@ function RailFooter({
       >
         <ChevronLeftRoundedIcon
           fontSize="small"
-          sx={{ transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 220ms' }}
+          sx={{ transform: pinned ? 'none' : 'rotate(180deg)', transition: 'transform 220ms' }}
         />
       </IconButton>
     </Stack>
@@ -124,7 +139,6 @@ function RailFooter({
 }
 
 function RailMark({ expanded }: { expanded: boolean }) {
-  const theme = useTheme()
   return (
     <Stack
       direction="row"
@@ -132,33 +146,14 @@ function RailMark({ expanded }: { expanded: boolean }) {
       gap={1.25}
       sx={{
         height: 64,
-        px: expanded ? 2 : 0,
+        px: expanded ? 5 : 0,
         justifyContent: expanded ? 'flex-start' : 'center',
         flexShrink: 0,
       }}
     >
-      <span
-        aria-hidden
-        style={{
-          width: 28,
-          height: 28,
-          flexShrink: 0,
-          display: 'grid',
-          placeItems: 'center',
-          clipPath: theme.stark.cutCorner,
-          background: theme.palette.mode === 'dark' ? theme.stark.holoSoft : theme.stark.holo,
-        }}
-      >
-        <span
-          style={{
-            width: 6,
-            height: 6,
-            background: theme.palette.mode === 'dark' ? theme.stark.holo : '#FFFFFF',
-          }}
-        />
-      </span>
+      <LogoMark size={27} />
       {expanded ? (
-        <Typography sx={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+        <Typography sx={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.025em', whiteSpace: 'nowrap' }}>
           ParkSense
         </Typography>
       ) : null}
